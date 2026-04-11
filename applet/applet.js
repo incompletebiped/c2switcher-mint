@@ -33,6 +33,7 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
 
         this._accounts = [];
         this._hasError = false;
+        this._c2switcherCmd = this._findCommand();
 
         this._buildStaticMenu();
         this._refreshData();
@@ -41,6 +42,20 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
             this._refreshData();
             return GLib.SOURCE_CONTINUE;
         });
+    }
+
+    _findCommand() {
+        let paths = [
+            GLib.build_filenamev([GLib.get_home_dir(), ".local", "bin", "c2switcher"]),
+            "/usr/local/bin/c2switcher",
+            "/usr/bin/c2switcher"
+        ];
+        for (let p of paths) {
+            if (GLib.file_test(p, GLib.FileTest.EXISTS)) {
+                return p;
+            }
+        }
+        return "c2switcher";
     }
 
     on_applet_clicked() {
@@ -115,7 +130,7 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
 
     _refreshData() {
         try {
-            Util.spawn_async(["c2switcher", "usage", "--json"], (output) => {
+            Util.spawn_async([this._c2switcherCmd, "usage", "--json"], (output) => {
                 try {
                     if (output && output.trim()) {
                         this._accounts = JSON.parse(output.trim());
@@ -468,7 +483,7 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
             style_class: "c2s-error-title"
         }));
         errorBox.add_actor(new St.Label({
-            text: "Make sure c2switcher is installed and on PATH",
+            text: "No accounts found. Run: c2switcher add",
             style_class: "c2s-error-hint"
         }));
 
@@ -480,7 +495,7 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
 
     _switchToOptimal() {
         try {
-            Util.spawn_async(["c2switcher", "pick", "--switch"], () => {
+            Util.spawn_async([this._c2switcherCmd, "optimal"], () => {
                 this._refreshData();
             });
         } catch (e) {
@@ -490,7 +505,7 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
 
     _switchToAccount(index) {
         try {
-            Util.spawn_async(["c2switcher", "switch", String(index)], () => {
+            Util.spawn_async([this._c2switcherCmd, "switch", String(index)], () => {
                 this._refreshData();
             });
         } catch (e) {

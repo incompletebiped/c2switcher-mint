@@ -385,6 +385,14 @@ Each `c2claude` invocation registers a session, selects an account, runs Claude,
 
 ## Uninstallation
 
+One-line uninstall (works from anywhere):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/incompletebiped/c2switcher-mint/master/setup.sh | bash -s -- --uninstall
+```
+
+Or from a local checkout:
+
 ```bash
 ./setup.sh --uninstall
 ```
@@ -402,6 +410,16 @@ rm -rf ~/.local/share/cinnamon/applets/c2switcher@c2switcher-mint/
 # Remove all c2switcher data (optional)
 rm -rf ~/.c2switcher/
 ```
+
+### Upgrading
+
+Re-running the installer overwrites the previous install:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/incompletebiped/c2switcher-mint/master/setup.sh | bash
+```
+
+Then restart Cinnamon to reload the applet: **Alt+F2** -> type **`r`** -> **Enter**.
 
 ---
 

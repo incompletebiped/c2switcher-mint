@@ -254,6 +254,17 @@ if [[ "$INSTALL_CLI" == true ]]; then
     else
         echo -e "${GREEN}✓ c2claude command available at $(command -v c2claude)${NC}"
     fi
+
+    # Auto-import existing Claude credentials if present
+    if [[ -f "$HOME/.claude/.credentials.json" ]]; then
+        echo
+        echo -e "${BLUE}Found existing Claude credentials, importing...${NC}"
+        if c2switcher add 2>/dev/null; then
+            echo -e "${GREEN}✓ Existing Claude account imported${NC}"
+        else
+            echo -e "${YELLOW}Could not auto-import (account may already be added)${NC}"
+        fi
+    fi
 fi
 
 # Install Cinnamon applet
