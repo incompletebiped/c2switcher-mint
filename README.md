@@ -33,10 +33,10 @@ _If Anthropic would prefer this tool not exist, please reach out and I'll gladly
 
 ### Quick Start
 
-One-line install (CLI + Cinnamon applet):
+One-line install:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/incompletebiped/c2switcher-mint/master/setup.sh | bash -s -- --all
+curl -fsSL https://raw.githubusercontent.com/incompletebiped/c2switcher-mint/master/setup.sh | bash
 ```
 
 Or clone and run interactively:

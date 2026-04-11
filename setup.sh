@@ -2,6 +2,8 @@
 # setup.sh - Unified installer for c2switcher and Cinnamon applet
 #
 # Usage:
+#   curl -fsSL https://raw.githubusercontent.com/incompletebiped/c2switcher-mint/master/setup.sh | bash
+#   curl -fsSL ... | bash -s -- --all
 #   ./setup.sh              # Interactive mode (asks what to install)
 #   ./setup.sh --all        # Install everything
 #   ./setup.sh --cli        # Install CLI only
@@ -18,8 +20,29 @@ BLUE='\033[0;34m'
 CYAN='\033[0;36m'
 NC='\033[0m' # No Color
 
-# Configuration
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_URL="https://github.com/incompletebiped/c2switcher-mint.git"
+
+# Determine source directory
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)" || SCRIPT_DIR=""
+CLONED_DIR=""
+
+if [[ -z "$SCRIPT_DIR" || ! -f "$SCRIPT_DIR/pyproject.toml" ]]; then
+    # Running via curl pipe or from wrong directory — need to clone the repo
+    if ! command -v git &> /dev/null; then
+        echo -e "${RED}Error: git is required. Install it with: sudo apt install git${NC}"
+        exit 1
+    fi
+
+    CLONED_DIR="$(mktemp -d)"
+    trap 'rm -rf "$CLONED_DIR"' EXIT
+
+    echo -e "${BLUE}Cloning c2switcher-mint...${NC}"
+    git clone --depth 1 "$REPO_URL" "$CLONED_DIR/c2switcher-mint" 2>&1 | tail -1
+    SCRIPT_DIR="$CLONED_DIR/c2switcher-mint"
+    echo -e "${GREEN}✓ Repository cloned${NC}"
+    echo
+fi
+
 APPLET_SRC="$SCRIPT_DIR/applet"
 APPLET_UUID="c2switcher@c2switcher-mint"
 APPLET_DEST="$HOME/.local/share/cinnamon/applets/$APPLET_UUID"
@@ -133,36 +156,44 @@ if [[ "$UNINSTALL" == true ]]; then
     exit 0
 fi
 
-# Interactive mode
+# Interactive mode — only possible when running from a local checkout (stdin is a terminal)
 if [[ "$INTERACTIVE" == true ]]; then
-    echo "What would you like to install?"
-    echo "  1) CLI tools only"
-    echo "  2) CLI tools + Cinnamon applet"
-    echo "  3) Cinnamon applet only (requires CLI already installed)"
-    echo "  4) Uninstall everything"
-    echo
-    read -p "Enter choice [1-4]: " choice
+    if [[ -n "$CLONED_DIR" ]]; then
+        # Piped install — can't prompt, default to --all
+        echo -e "${YELLOW}Piped install detected, installing everything (CLI + applet)${NC}"
+        echo
+        INSTALL_CLI=true
+        INSTALL_APPLET=true
+    else
+        echo "What would you like to install?"
+        echo "  1) CLI tools only"
+        echo "  2) CLI tools + Cinnamon applet"
+        echo "  3) Cinnamon applet only (requires CLI already installed)"
+        echo "  4) Uninstall everything"
+        echo
+        read -p "Enter choice [1-4]: " choice
 
-    case "$choice" in
-        1)
-            INSTALL_CLI=true
-            ;;
-        2)
-            INSTALL_CLI=true
-            INSTALL_APPLET=true
-            ;;
-        3)
-            INSTALL_APPLET=true
-            ;;
-        4)
-            exec "$0" --uninstall
-            ;;
-        *)
-            echo -e "${RED}Invalid choice${NC}"
-            exit 1
-            ;;
-    esac
-    echo
+        case "$choice" in
+            1)
+                INSTALL_CLI=true
+                ;;
+            2)
+                INSTALL_CLI=true
+                INSTALL_APPLET=true
+                ;;
+            3)
+                INSTALL_APPLET=true
+                ;;
+            4)
+                exec "$0" --uninstall
+                ;;
+            *)
+                echo -e "${RED}Invalid choice${NC}"
+                exit 1
+                ;;
+        esac
+        echo
+    fi
 fi
 
 # Install CLI
@@ -172,18 +203,33 @@ if [[ "$INSTALL_CLI" == true ]]; then
 
     ensure_pipx
 
-    echo -e "${BLUE}Installing c2switcher package (editable)...${NC}"
-    # Use pipx to avoid PEP 668 "externally managed environment" errors
-    pipx install --editable "$SCRIPT_DIR" --force
-    echo -e "${GREEN}✓ c2switcher installed (editable - source changes apply immediately)${NC}"
+    if [[ -n "$CLONED_DIR" ]]; then
+        # Remote install: standard install (temp dir cleaned up after)
+        echo -e "${BLUE}Installing c2switcher package...${NC}"
+        pipx install "$SCRIPT_DIR" --force
+        echo -e "${GREEN}✓ c2switcher installed${NC}"
+    else
+        # Local checkout: editable install so source changes apply immediately
+        echo -e "${BLUE}Installing c2switcher package (editable)...${NC}"
+        pipx install --editable "$SCRIPT_DIR" --force
+        echo -e "${GREEN}✓ c2switcher installed (editable - source changes apply immediately)${NC}"
+    fi
 
     echo
 
     # Install c2claude wrapper
     echo -e "${BLUE}Installing c2claude wrapper...${NC}"
     mkdir -p "$HOME/.local/bin"
-    ln -sf "$SCRIPT_DIR/c2claude" "$HOME/.local/bin/c2claude"
-    echo -e "${GREEN}✓ c2claude symlinked to ~/.local/bin/c2claude${NC}"
+    if [[ -n "$CLONED_DIR" ]]; then
+        # Remote install: copy the wrapper (source dir is temporary)
+        cp -f "$SCRIPT_DIR/c2claude" "$HOME/.local/bin/c2claude"
+        chmod +x "$HOME/.local/bin/c2claude"
+        echo -e "${GREEN}✓ c2claude copied to ~/.local/bin/c2claude${NC}"
+    else
+        # Local checkout: symlink so updates propagate
+        ln -sf "$SCRIPT_DIR/c2claude" "$HOME/.local/bin/c2claude"
+        echo -e "${GREEN}✓ c2claude symlinked to ~/.local/bin/c2claude${NC}"
+    fi
 
     echo
 
@@ -219,11 +265,16 @@ if [[ "$INSTALL_APPLET" == true ]]; then
     if ! command -v c2switcher &> /dev/null; then
         echo -e "${YELLOW}⚠ Warning: c2switcher command not found${NC}"
         echo "  The applet requires c2switcher to be installed first."
-        echo
-        read -p "Continue anyway? (y/N) " -n 1 -r
-        echo
-        if [[ ! $REPLY =~ ^[Yy]$ ]]; then
-            exit 1
+        if [[ -z "$CLONED_DIR" ]]; then
+            echo
+            read -p "Continue anyway? (y/N) " -n 1 -r
+            echo
+            if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+                exit 1
+            fi
+        else
+            echo "  Continuing anyway (install CLI first if needed)."
+            echo
         fi
     fi
 
@@ -231,11 +282,16 @@ if [[ "$INSTALL_APPLET" == true ]]; then
     if ! command -v cinnamon &> /dev/null; then
         echo -e "${YELLOW}⚠ Warning: Cinnamon desktop not detected${NC}"
         echo "  This applet is designed for the Cinnamon desktop environment."
-        echo
-        read -p "Continue anyway? (y/N) " -n 1 -r
-        echo
-        if [[ ! $REPLY =~ ^[Yy]$ ]]; then
-            exit 1
+        if [[ -z "$CLONED_DIR" ]]; then
+            echo
+            read -p "Continue anyway? (y/N) " -n 1 -r
+            echo
+            if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+                exit 1
+            fi
+        else
+            echo "  Continuing anyway."
+            echo
         fi
     fi
 
@@ -296,5 +352,5 @@ if [[ "$INSTALL_APPLET" == true ]]; then
     echo
 fi
 
-echo -e "${CYAN}Documentation: ${NC}https://github.com/can1357/c2switcher"
+echo -e "${CYAN}Documentation: ${NC}https://github.com/incompletebiped/c2switcher-mint"
 echo
