@@ -220,6 +220,125 @@ def current(format: str, output_json: bool):
         factory.close()
 
 
+@click.command(name='nickname')
+@click.argument('identifier')
+@click.argument('new_nickname')
+@click.option('--json', 'output_json', is_flag=True, help='Output as JSON')
+def nickname_cmd(identifier: str, new_nickname: str, output_json: bool):
+    """Set or update an account nickname."""
+    acquire_lock()
+    factory = ServiceFactory()
+
+    try:
+        account_service = factory.get_account_service()
+
+        try:
+            updated = account_service.set_nickname(identifier, new_nickname)
+        except AccountNotFound:
+            if output_json:
+                print(json.dumps({'error': f'Account not found: {identifier}'}))
+            else:
+                console.print(f'[red]Account not found: {identifier}[/red]')
+                console.print("[yellow]→ Run 'c2switcher ls' to see available accounts[/yellow]")
+            return
+
+        if output_json:
+            print(json.dumps({
+                'success': True,
+                'index': updated.index_num,
+                'email': updated.email,
+                'nickname': updated.nickname,
+            }))
+        else:
+            console.print(
+                Panel(
+                    f'[green]✓[/green] Nickname updated\n\n'
+                    f'Account: [bold]{updated.email}[/bold]\n'
+                    f'Nickname: [bold]{updated.nickname or "[dim]none[/dim]"}[/bold]',
+                    title='Nickname Updated',
+                    border_style='green',
+                )
+            )
+
+    except Exception as exc:
+        if output_json:
+            print(json.dumps({'error': str(exc)}))
+        else:
+            console.print(f'[red]Error: {exc}[/red]')
+    finally:
+        factory.close()
+
+
+@click.command(name='remove')
+@click.argument('identifier')
+@click.option('--yes', '-y', is_flag=True, help='Skip confirmation prompt')
+@click.option('--json', 'output_json', is_flag=True, help='Output as JSON')
+def remove_account_cmd(identifier: str, yes: bool, output_json: bool):
+    """Remove an account by index, nickname, or email."""
+    acquire_lock()
+    factory = ServiceFactory()
+
+    try:
+        account_service = factory.get_account_service()
+
+        try:
+            account = account_service.get_account(identifier)
+        except AccountNotFound:
+            if output_json:
+                print(json.dumps({'error': f'Account not found: {identifier}'}))
+            else:
+                console.print(f'[red]Account not found: {identifier}[/red]')
+                console.print("[yellow]→ Run 'c2switcher ls' to see available accounts[/yellow]")
+            return
+
+        if not yes and not output_json:
+            click.confirm(
+                f'Remove account [{account.index_num}] {account.email}? This cannot be undone.',
+                abort=True,
+            )
+
+        removed = account_service.remove_account(identifier)
+
+        # Clear ~/.claude/.credentials.json if it belongs to the removed account
+        if CREDENTIALS_PATH.exists():
+            try:
+                with open(CREDENTIALS_PATH, 'r', encoding='utf-8') as f:
+                    current_creds = json.load(f)
+                current_token = current_creds.get('claudeAiOauth', {}).get('accessToken')
+                stored_creds = json.loads(removed.credentials_json)
+                stored_token = stored_creds.get('claudeAiOauth', {}).get('accessToken')
+                if current_token and current_token == stored_token:
+                    CREDENTIALS_PATH.unlink()
+            except Exception:
+                pass
+
+        if output_json:
+            print(json.dumps({
+                'success': True,
+                'email': removed.email,
+                'index': removed.index_num,
+            }))
+        else:
+            console.print(
+                Panel(
+                    f'[green]✓[/green] Account removed\n\n'
+                    f'Email: [bold]{removed.email}[/bold]',
+                    title='Account Removed',
+                    border_style='red',
+                )
+            )
+
+    except click.Abort:
+        console.print('[yellow]Cancelled[/yellow]')
+    except Exception as exc:
+        if output_json:
+            print(json.dumps({'error': str(exc)}))
+        else:
+            console.print(f'[red]Error: {exc}[/red]')
+    finally:
+        factory.close()
+
+
 @click.command(name='force-refresh')
 @click.argument('identifier', required=False)
 def force_refresh(identifier: Optional[str]):

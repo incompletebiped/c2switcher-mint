@@ -74,11 +74,22 @@ class AccountService:
             raise AccountNotFound(f'No account found for: {identifier}')
         return account
 
-    def remove_account(self, identifier: str):
+    def set_nickname(self, identifier: str, nickname: str) -> 'Account':
+        """
+        Set or update nickname for an account.
+
+        Returns the updated Account object.
+        """
+        account = self.get_account(identifier)
+        self.store.update_nickname(account.uuid, nickname or None)
+        return self.store.get_account_by_uuid(account.uuid)
+
+    def remove_account(self, identifier: str) -> 'Account':
         """
         Remove account from database.
 
-        Also cleans up associated sessions.
+        Ends active sessions and reindexes remaining accounts.
+        Returns the removed Account object.
         """
         account = self.get_account(identifier)
 
@@ -88,6 +99,5 @@ class AccountService:
             if session.account_uuid == account.uuid:
                 self.store.mark_session_ended(session.session_id)
 
-        # Delete account (requires adding delete method to store)
-        # For now, this is a placeholder
-        raise NotImplementedError('Account deletion not yet implemented')
+        self.store.delete_account(account.uuid)
+        return account

@@ -2,6 +2,8 @@ const Applet = imports.ui.applet;
 const PopupMenu = imports.ui.popupMenu;
 const St = imports.gi.St;
 const GLib = imports.gi.GLib;
+const Gio = imports.gi.Gio;
+const Clutter = imports.gi.Clutter;
 const Mainloop = imports.mainloop;
 const Util = imports.misc.util;
 const Tooltips = imports.ui.tooltips;
@@ -14,8 +16,8 @@ const ACCOUNT_COLORS = [
     "#C47259"  // Dark orange
 ];
 
-const BAR_WIDTH = 320;
 const UPDATE_INTERVAL_SECONDS = 60;
+const CREDENTIALS_PATH = GLib.build_filenamev([GLib.get_home_dir(), ".claude", ".credentials.json"]);
 
 class C2SwitcherApplet extends Applet.TextIconApplet {
 
@@ -33,9 +35,16 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
 
         this._accounts = [];
         this._hasError = false;
+        this._currentAccountIndex = null;
+        this._sessionActive = false;
+        this._lastAutoSwitchTime = 0;
+        this._credMonitor = null;
+        this._autoAddTimer = null;
+        this._lastKnownRefreshToken = this._readCurrentRefreshToken();
         this._c2switcherCmd = this._findCommand();
 
         this._buildStaticMenu();
+        this._setupCredentialsMonitor();
         this._refreshData();
 
         this._timerId = Mainloop.timeout_add_seconds(UPDATE_INTERVAL_SECONDS, () => {
@@ -59,6 +68,11 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
     }
 
     on_applet_clicked() {
+        // Refresh lock state on every open so the icon is never stale
+        if (!this.menu.isOpen) {
+            this._sessionActive = this._isClaudeProcessing();
+            this._updateOptimalButton();
+        }
         this.menu.toggle();
     }
 
@@ -66,6 +80,83 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
         if (this._timerId) {
             Mainloop.source_remove(this._timerId);
             this._timerId = null;
+        }
+        if (this._autoAddTimer) {
+            Mainloop.source_remove(this._autoAddTimer);
+            this._autoAddTimer = null;
+        }
+        if (this._credMonitor) {
+            this._credMonitor.cancel();
+            this._credMonitor = null;
+        }
+    }
+
+    // ── Credentials file monitoring ───────────────────────────────────
+
+    _readCurrentRefreshToken() {
+        try {
+            let file = Gio.File.new_for_path(CREDENTIALS_PATH);
+            if (!file.query_exists(null)) return null;
+            let [ok, contents] = file.load_contents(null);
+            if (!ok) return null;
+            let text = new TextDecoder("utf-8").decode(contents);
+            let creds = JSON.parse(text);
+            return (creds.claudeAiOauth && creds.claudeAiOauth.refreshToken) || null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    _setupCredentialsMonitor() {
+        try {
+            let file = Gio.File.new_for_path(CREDENTIALS_PATH);
+            this._credMonitor = file.monitor_file(Gio.FileMonitorFlags.NONE, null);
+            this._credMonitor.connect("changed", (monitor, changedFile, otherFile, eventType) => {
+                if (eventType === Gio.FileMonitorEvent.CHANGED ||
+                    eventType === Gio.FileMonitorEvent.CREATED) {
+                    this._scheduleCredentialCheck();
+                }
+            });
+        } catch (e) {
+            global.logError("c2switcher: file monitor setup error: " + e.message);
+        }
+    }
+
+    _scheduleCredentialCheck() {
+        // Debounce: wait 1.5s for file to finish writing before acting
+        if (this._autoAddTimer) {
+            Mainloop.source_remove(this._autoAddTimer);
+        }
+        this._autoAddTimer = Mainloop.timeout_add(1500, () => {
+            this._autoAddTimer = null;
+            this._checkForNewAccount();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _checkForNewAccount() {
+        let newRefreshToken = this._readCurrentRefreshToken();
+        if (!newRefreshToken) {
+            // Credentials cleared/missing - just refresh display
+            this._refreshData();
+            return;
+        }
+
+        if (newRefreshToken === this._lastKnownRefreshToken) {
+            // Same account, just an access token refresh - update display only
+            this._refreshData();
+            return;
+        }
+
+        // Refresh token changed = new login detected
+        this._lastKnownRefreshToken = newRefreshToken;
+        try {
+            Util.spawn_async([this._c2switcherCmd, "add"], () => {
+                this._refreshData();
+            });
+        } catch (e) {
+            global.logError("c2switcher: auto-add error: " + e.message);
+            this._refreshData();
         }
     }
 
@@ -95,18 +186,27 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
             icon_size: 16,
             style_class: "c2s-btn-icon"
         }));
-        refreshBtn.connect("clicked", () => this._refreshData());
+        // Use button-press-event + EVENT_STOP to prevent the menu from closing
+        refreshBtn.connect("button-press-event", () => {
+            this.set_applet_label("...");
+            this._refreshData();
+            return Clutter.EVENT_STOP;
+        });
         headerBox.add_actor(refreshBtn);
 
-        // Optimal-switch button
-        let optimalBtn = new St.Button({ style_class: "c2s-btn" });
-        optimalBtn.set_child(new St.Icon({
+        // Optimal-switch button (stored as instance var so we can update its state)
+        this._optimalBtn = new St.Button({ style_class: "c2s-btn" });
+        this._optimalBtnIcon = new St.Icon({
             icon_name: "starred-symbolic",
             icon_size: 16,
             style_class: "c2s-btn-icon"
-        }));
-        optimalBtn.connect("clicked", () => this._switchToOptimal());
-        headerBox.add_actor(optimalBtn);
+        });
+        this._optimalBtn.set_child(this._optimalBtnIcon);
+        this._optimalBtn.connect("button-press-event", () => {
+            this._switchToOptimal();
+            return Clutter.EVENT_STOP;
+        });
+        headerBox.add_actor(this._optimalBtn);
 
         headerItem.addActor(headerBox, { expand: true, span: -1 });
         this.menu.addMenuItem(headerItem);
@@ -126,6 +226,100 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
         this._section.addMenuItem(loadingItem);
     }
 
+    // ── Session detection ─────────────────────────────────────────────
+
+    // Returns PIDs of Claude Code processes that are currently running.
+    _getClaudePids() {
+        let pids = [];
+        try {
+            let sessionsDir = GLib.build_filenamev([GLib.get_home_dir(), ".claude", "sessions"]);
+            let dir = Gio.File.new_for_path(sessionsDir);
+            if (!dir.query_exists(null)) return pids;
+
+            let enumerator = dir.enumerate_children("standard::name", Gio.FileQueryInfoFlags.NONE, null);
+            let fileInfo;
+            while ((fileInfo = enumerator.next_file(null)) !== null) {
+                let name = fileInfo.get_name();
+                if (!name.endsWith(".json")) continue;
+                try {
+                    let sessionFile = dir.get_child(name);
+                    let [ok, contents] = sessionFile.load_contents(null);
+                    if (!ok) continue;
+                    let text = new TextDecoder("utf-8").decode(contents);
+                    let session = JSON.parse(text);
+                    let pid = session.pid;
+                    if (pid && GLib.file_test("/proc/" + pid, GLib.FileTest.EXISTS)) {
+                        pids.push(pid);
+                    }
+                } catch (e) {}
+            }
+        } catch (e) {
+            global.logError("c2switcher: session detect error: " + e.message);
+        }
+        return pids;
+    }
+
+    // True only when Claude Code is actively mid-request (data flowing on an
+    // external connection). Claude maintains persistent idle connections even at
+    // the prompt, so we check Recv-Q > 0 (data arriving from the API server)
+    // rather than just checking if a connection exists.
+    _isClaudeProcessing() {
+        let pids = this._getClaudePids();
+        if (pids.length === 0) return false;
+
+        try {
+            let [ok, stdout] = GLib.spawn_command_line_sync("ss -tnHp state established");
+            if (!ok || !stdout || stdout.length === 0) return false;
+            let text = new TextDecoder("utf-8").decode(stdout);
+
+            for (let line of text.split("\n")) {
+                if (!line.trim()) continue;
+
+                // Check if this line is for one of our Claude PIDs
+                let isPidMatch = pids.some(pid =>
+                    line.includes("pid=" + pid + ",") || line.includes("pid=" + pid + ")")
+                );
+                if (!isPidMatch) continue;
+
+                // ss -tnHp columns (no State col with -H + state filter):
+                //   0:Recv-Q  1:Send-Q  2:Local  3:Remote  4:Users
+                let parts = line.trim().split(/\s+/);
+                if (parts.length < 4) continue;
+
+                let recvQ  = parseInt(parts[0]) || 0;
+                let sendQ  = parseInt(parts[1]) || 0;
+                let remote = parts[3] || "";
+
+                // Skip loopback connections (MCP servers, IDE extensions, etc.)
+                if (remote.startsWith("127.") || remote.startsWith("[::1]")) continue;
+
+                // Data queued on an external connection = actively transferring
+                if (recvQ > 0 || sendQ > 0) return true;
+            }
+        } catch (e) {
+            global.logError("c2switcher: connection check error: " + e.message);
+        }
+        return false;
+    }
+
+    // True if any Claude process exists at all (used for auto-switch safety guard).
+    _hasActiveSession() {
+        return this._getClaudePids().length > 0;
+    }
+
+    _isCurrentAccountMaxed() {
+        if (this._currentAccountIndex === null) return false;
+        let acc = this._accounts.find(a => a.index === this._currentAccountIndex);
+        if (!acc || !acc.usage) return false;
+
+        // Rate-limited if 5-hour window is ≥ 95% or sonnet 7-day is ≥ 95%
+        let fiveHour = acc.usage.five_hour;
+        if (fiveHour && fiveHour.utilization !== null && fiveHour.utilization >= 95) return true;
+        let sonnet = acc.usage.seven_day_sonnet;
+        if (sonnet && sonnet.utilization !== null && sonnet.utilization >= 95) return true;
+        return false;
+    }
+
     // ── Data fetching ─────────────────────────────────────────────────
 
     _refreshData() {
@@ -135,15 +329,63 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
                     if (output && output.trim()) {
                         this._accounts = JSON.parse(output.trim());
                         this._hasError = false;
-                        this._updateUI();
                     } else {
                         this._hasError = true;
-                        this._showError();
                     }
                 } catch (e) {
                     global.logError("c2switcher: parse error: " + e.message);
                     this._hasError = true;
-                    this._showError();
+                }
+
+                // Sequential: fetch current account after usage lands
+                try {
+                    Util.spawn_async([this._c2switcherCmd, "current", "--json"], (out) => {
+                        try {
+                            if (out && out.trim()) {
+                                let parsed = JSON.parse(out.trim());
+                                this._currentAccountIndex = (parsed && parsed.index !== undefined && !parsed.error)
+                                    ? parsed.index
+                                    : null;
+                            } else {
+                                this._currentAccountIndex = null;
+                            }
+                        } catch (e) {
+                            this._currentAccountIndex = null;
+                        }
+
+                        // Lock = actively making API calls (not just Claude being open)
+                        this._sessionActive = this._isClaudeProcessing();
+
+                        // Auto-switch when current account is maxed (≥95%)
+                        let now = Date.now();
+                        let cooldownOk = (now - this._lastAutoSwitchTime) > 300000; // 5 min cooldown
+                        let hasOtherAccounts = this._accounts.length > 1;
+
+                        if (cooldownOk && hasOtherAccounts && this._isCurrentAccountMaxed()) {
+                            let claudeRunning = this._hasActiveSession();
+                            // Case 1: No Claude process → switch immediately
+                            // Case 2: Claude open but idle at prompt → switch between prompts
+                            if (!claudeRunning || !this._sessionActive) {
+                                this._lastAutoSwitchTime = now;
+                                this._autoSwitchToOptimal();
+                                return; // _autoSwitchToOptimal will call _refreshData again
+                            }
+                        }
+
+                        if (this._hasError) {
+                            this._showError();
+                        } else {
+                            this._updateUI();
+                        }
+                    });
+                } catch (e) {
+                    this._currentAccountIndex = null;
+                    this._sessionActive = this._hasActiveSession();
+                    if (this._hasError) {
+                        this._showError();
+                    } else {
+                        this._updateUI();
+                    }
                 }
             });
         } catch (e) {
@@ -153,11 +395,40 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
         }
     }
 
+    _autoSwitchToOptimal() {
+        try {
+            Util.spawn_async([this._c2switcherCmd, "optimal", "--json"], (output) => {
+                this._lastKnownRefreshToken = this._readCurrentRefreshToken();
+                this._refreshData();
+            });
+        } catch (e) {
+            global.logError("c2switcher: auto-switch error: " + e.message);
+            this._updateUI();
+        }
+    }
+
     // ── UI rebuild ────────────────────────────────────────────────────
+
+    _updateOptimalButton() {
+        if (!this._optimalBtn || !this._optimalBtnIcon) return;
+
+        if (this._sessionActive) {
+            // Locked: active session in progress
+            this._optimalBtnIcon.set_icon_name("changes-prevent-symbolic");
+            this._optimalBtn.set_opacity(140);
+            new Tooltips.Tooltip(this._optimalBtn, "Switch locked: active Claude session\nWill auto-switch when session ends if account is maxed");
+        } else {
+            // Ready to switch
+            this._optimalBtnIcon.set_icon_name("starred-symbolic");
+            this._optimalBtn.set_opacity(255);
+            new Tooltips.Tooltip(this._optimalBtn, "Switch to optimal account");
+        }
+    }
 
     _updateUI() {
         this._section.removeAll();
         this._updatePanelLabel();
+        this._updateOptimalButton();
 
         if (this._accounts.length === 0) {
             let emptyItem = new PopupMenu.PopupBaseMenuItem({ reactive: false });
@@ -205,7 +476,6 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
         let avg = count > 0 ? Math.round(totalSonnet / count) : 0;
         this.set_applet_label(avg + "%");
 
-        // Color-code the panel label
         let color;
         if (avg >= 90) color = "#CC785C";
         else if (avg >= 70) color = "#E69A7B";
@@ -222,12 +492,10 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
     // ── Usage bar ─────────────────────────────────────────────────────
 
     _addBar(parent, label, usageKey) {
-        let container = new St.BoxLayout({ vertical: true });
+        let container = new St.BoxLayout({ vertical: true, x_expand: true });
 
-        // Label
         container.add_actor(new St.Label({ text: label, style_class: "c2s-bar-label" }));
 
-        // Calculate segment data
         let maxPossible = this._accounts.length * 100;
         let cumulative = 0;
         let segments = [];
@@ -249,36 +517,43 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
 
         let pct = maxPossible > 0 ? (cumulative / maxPossible) * 100 : 0;
 
-        // Row: bar + percentage label
-        let barRow = new St.BoxLayout({ style_class: "c2s-bar-row" });
+        let barRow = new St.BoxLayout({ style_class: "c2s-bar-row", x_expand: true });
 
-        // Background container (St.Widget for absolute child positioning)
-        let barBg = new St.Widget({ style_class: "c2s-bar-bg" });
-        barBg.set_size(BAR_WIDTH, 20);
+        let barBg = new St.Widget({
+            style_class: "c2s-bar-bg",
+            x_expand: true,
+            height: 20
+        });
 
-        // Colored segments
+        // Add segment widgets now, position them when actual width is known
+        let segmentData = [];
         for (let seg of segments) {
-            let w = maxPossible > 0
-                ? Math.max(Math.round(BAR_WIDTH * seg.usage / maxPossible), 0)
-                : 0;
-            let x = maxPossible > 0
-                ? Math.round(BAR_WIDTH * seg.cumX / maxPossible)
-                : 0;
-
-            if (w > 0) {
+            if (seg.usage > 0) {
                 let segWidget = new St.Widget({
                     style: "background-color: " + seg.color + ";"
                 });
-                segWidget.set_size(w, 20);
-                segWidget.set_position(x, 0);
-                segWidget.set_opacity(191); // ~75%
+                segWidget.set_height(20);
+                segWidget.set_opacity(191);
                 barBg.add_child(segWidget);
+                segmentData.push({ widget: segWidget, usage: seg.usage, cumX: seg.cumX });
             }
         }
 
-        barRow.add_actor(barBg);
+        // Lay out segments proportionally once the bar gets its real width
+        let lastWidth = -1;
+        barBg.connect("notify::allocation", () => {
+            let actualWidth = barBg.get_width();
+            if (actualWidth <= 0 || actualWidth === lastWidth) return;
+            lastWidth = actualWidth;
+            for (let s of segmentData) {
+                let w = Math.max(Math.round(actualWidth * s.usage / maxPossible), 0);
+                let x = Math.round(actualWidth * s.cumX / maxPossible);
+                s.widget.set_size(w, 20);
+                s.widget.set_position(x, 0);
+            }
+        });
 
-        // Percentage text
+        barRow.add(barBg, { expand: true });
         barRow.add_actor(new St.Label({
             text: Math.round(pct) + "%",
             style_class: "c2s-bar-pct"
@@ -295,6 +570,8 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
 
         for (let i = 0; i < this._accounts.length; i++) {
             let acc = this._accounts[i];
+            let isActive = this._currentAccountIndex !== null &&
+                           acc.index === this._currentAccountIndex;
 
             if (i > 0) {
                 legendBox.add_actor(new St.Widget({ width: 14 }));
@@ -307,14 +584,17 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
                        "; border-radius: 2px;",
                 width: 12, height: 9
             });
-            swatch.set_opacity(178); // ~70%
+            swatch.set_opacity(178);
             itemBox.add_actor(swatch);
 
             itemBox.add_actor(new St.Widget({ width: 4 }));
 
+            let nameText = acc.nickname || acc.email || ("Account " + acc.index);
+            if (isActive) nameText = "▶ " + nameText;
+
             itemBox.add_actor(new St.Label({
-                text: acc.nickname || acc.email || ("Account " + acc.index),
-                style_class: "c2s-legend-text"
+                text: nameText,
+                style_class: isActive ? "c2s-legend-text c2s-legend-active" : "c2s-legend-text"
             }));
 
             legendBox.add_actor(itemBox);
@@ -326,22 +606,96 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
     // ── Account card ──────────────────────────────────────────────────
 
     _addAccountCard(accountData, idx) {
-        let cardItem = new PopupMenu.PopupBaseMenuItem({ reactive: true });
+        let accountIndex = accountData.index !== undefined ? accountData.index : idx;
+        let isActive = this._currentAccountIndex !== null &&
+                       accountData.index === this._currentAccountIndex;
 
-        let cardBox = new St.BoxLayout({ style_class: "c2s-card" });
+        let cardItem = new PopupMenu.PopupBaseMenuItem({ reactive: true });
+        let cardBox = new St.BoxLayout({
+            style_class: isActive ? "c2s-card c2s-card-active" : "c2s-card"
+        });
+
+        // Active indicator dot
+        let dotContainer = new St.BoxLayout({
+            vertical: true,
+            style: "padding-right: 6px; padding-top: 6px;"
+        });
+        let dot = new St.Widget({
+            style: isActive
+                ? "background-color: #8BC34A; border-radius: 50%; width: 8px; height: 8px;"
+                : "background-color: transparent; border-radius: 50%; width: 8px; height: 8px;"
+        });
+        dotContainer.add_actor(dot);
+        cardBox.add_actor(dotContainer);
 
         // Left: account info
         let infoBox = new St.BoxLayout({ vertical: true, x_expand: true });
 
         let nameRow = new St.BoxLayout();
         nameRow.add_actor(new St.Label({
-            text: "#" + (accountData.index !== undefined ? accountData.index : idx),
+            text: "#" + accountIndex,
             style_class: "c2s-card-index"
         }));
-        nameRow.add_actor(new St.Label({
+
+        // Nickname label (replaced by entry when editing)
+        let nicknameLabel = new St.Label({
             text: accountData.nickname || "No nickname",
             style_class: "c2s-card-name"
+        });
+        nameRow.add_actor(nicknameLabel);
+
+        // Nickname edit entry (hidden by default)
+        let nicknameEntry = new St.Entry({
+            text: accountData.nickname || "",
+            style_class: "c2s-nickname-entry",
+            hint_text: "Enter nickname..."
+        });
+        nicknameEntry.hide();
+        nameRow.add_actor(nicknameEntry);
+
+        // Edit nickname button (pencil icon)
+        let editBtn = new St.Button({ style_class: "c2s-btn c2s-edit-btn" });
+        editBtn.set_child(new St.Icon({
+            icon_name: "document-edit-symbolic",
+            icon_size: 12,
+            style_class: "c2s-btn-icon"
         }));
+
+        let capturedIndex = accountIndex;
+        editBtn.connect("button-press-event", () => {
+            nicknameLabel.hide();
+            editBtn.hide();
+            nicknameEntry.show();
+            nicknameEntry.grab_key_focus();
+            let clutterEntry = nicknameEntry.get_clutter_text();
+            clutterEntry.set_selection(0, -1);
+            return Clutter.EVENT_STOP;
+        });
+        nameRow.add_actor(editBtn);
+
+        // Handle Enter/Escape in the entry
+        let clutterText = nicknameEntry.get_clutter_text();
+        clutterText.connect("key-press-event", (actor, event) => {
+            let sym = event.get_key_symbol();
+            if (sym === Clutter.KEY_Return || sym === Clutter.KEY_KP_Enter) {
+                let newNickname = nicknameEntry.get_text().trim();
+                if (newNickname) {
+                    this._setNickname(capturedIndex, newNickname);
+                }
+                nicknameEntry.hide();
+                nicknameLabel.show();
+                editBtn.show();
+                return Clutter.EVENT_STOP;
+            } else if (sym === Clutter.KEY_Escape) {
+                nicknameEntry.set_text(accountData.nickname || "");
+                nicknameEntry.hide();
+                nicknameLabel.show();
+                editBtn.show();
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+
         infoBox.add_actor(nameRow);
 
         infoBox.add_actor(new St.Label({
@@ -354,21 +708,18 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
         // Right: usage indicators
         let indicators = new St.BoxLayout({ style_class: "c2s-indicators" });
 
-        // 5-hour window
         indicators.add_actor(this._buildIndicator(
             this._getTimeRemaining(accountData, "five_hour") || "5h",
             this._getUsageValue(accountData, "five_hour"),
             false, false
         ));
 
-        // 7-day window
         indicators.add_actor(this._buildIndicator(
             this._getTimeRemaining(accountData, "seven_day") || "7d",
             this._getUsageValue(accountData, "seven_day"),
             false, false
         ));
 
-        // Sonnet window (highlighted)
         let sLabel = this._getTimeRemaining(accountData, "seven_day_sonnet");
         indicators.add_actor(this._buildIndicator(
             sLabel ? sLabel + " (S)" : "Sonnet",
@@ -376,7 +727,6 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
             true, false
         ));
 
-        // Overuse rate
         indicators.add_actor(this._buildIndicator(
             "Overuse",
             this._calculateOveruseRate(accountData),
@@ -385,16 +735,29 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
 
         cardBox.add_actor(indicators);
 
+        // Remove button
+        let removeBtn = new St.Button({ style_class: "c2s-btn c2s-remove-btn" });
+        removeBtn.set_child(new St.Icon({
+            icon_name: "edit-delete-symbolic",
+            icon_size: 14,
+            style_class: "c2s-btn-icon"
+        }));
+        removeBtn.connect("button-press-event", () => {
+            this._removeAccount(capturedIndex);
+            return Clutter.EVENT_STOP;
+        });
+        cardBox.add_actor(removeBtn);
+
         cardItem.addActor(cardBox, { expand: true, span: -1 });
 
-        // Click to switch accounts
-        let accountIndex = accountData.index !== undefined ? accountData.index : idx;
+        // Click card to switch accounts
         cardItem.connect("activate", () => {
             this._switchToAccount(accountIndex);
         });
 
-        // Tooltip with reset countdown
-        let tooltipText = this._getResetTimeText(accountData);
+        let tooltipText = isActive
+            ? "Active account\n" + this._getResetTimeText(accountData)
+            : this._getResetTimeText(accountData);
         new Tooltips.Tooltip(cardItem.actor, tooltipText);
 
         this._section.addMenuItem(cardItem);
@@ -405,13 +768,11 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
     _buildIndicator(label, value, highlight, isRate) {
         let container = new St.BoxLayout({ vertical: true, style_class: "c2s-ind" });
 
-        // Label above
         container.add_actor(new St.Label({
             text: label,
             style_class: "c2s-ind-label"
         }));
 
-        // Colored value box
         let bgColor, borderColor;
 
         if (value === null) {
@@ -494,8 +855,16 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
     // ── Account switching ─────────────────────────────────────────────
 
     _switchToOptimal() {
+        // Live recheck at click time — only block if actively mid-request
+        if (this._isClaudeProcessing()) {
+            this._sessionActive = true;
+            this._updateOptimalButton();
+            return;
+        }
+
         try {
-            Util.spawn_async([this._c2switcherCmd, "optimal"], () => {
+            Util.spawn_async([this._c2switcherCmd, "optimal", "--json"], (output) => {
+                this._lastKnownRefreshToken = this._readCurrentRefreshToken();
                 this._refreshData();
             });
         } catch (e) {
@@ -510,6 +879,28 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
             });
         } catch (e) {
             global.logError("c2switcher: switch error: " + e.message);
+        }
+    }
+
+    _setNickname(index, nickname) {
+        try {
+            Util.spawn_async([this._c2switcherCmd, "nickname", "--json", String(index), nickname], () => {
+                this._refreshData();
+            });
+        } catch (e) {
+            global.logError("c2switcher: nickname error: " + e.message);
+        }
+    }
+
+    _removeAccount(index) {
+        try {
+            Util.spawn_async([this._c2switcherCmd, "remove", "--yes", "--json", String(index)], (output) => {
+                // Update our cached refresh token since credentials may have been cleared
+                this._lastKnownRefreshToken = this._readCurrentRefreshToken();
+                this._refreshData();
+            });
+        } catch (e) {
+            global.logError("c2switcher: remove error: " + e.message);
         }
     }
 

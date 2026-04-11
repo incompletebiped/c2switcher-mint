@@ -6,9 +6,13 @@ This is a fork of [can1357/c2switcher](https://github.com/can1357/c2switcher) ad
 
 ## Features
 
-- **Multi-account management** - Store and switch between multiple Claude Code accounts
+- **Multi-account management** - Add, remove, and edit accounts with nicknames
+- **Auto-detect new logins** - Applet monitors `~/.claude/.credentials.json` and auto-imports new accounts
 - **Usage tracking** - Monitor 5-hour, 7-day, and Sonnet usage limits with color-coded indicators
-- **Smart load balancing** - Automatically picks the optimal account based on usage and active sessions
+- **Smart load balancing** - Automatically picks the optimal account based on usage, drain rates, and active sessions
+- **Session-safe switching** - Detects when Claude Code is actively processing and blocks switching mid-request
+- **Auto-switch on rate limit** - When your current account hits 95%+ usage, automatically swaps to the optimal account between prompts or after the session ends
+- **Active account indicator** - Green dot and legend marker show which account Claude Code is currently using
 - **Session tracking** - See which accounts are actively being used and where
 - **Cinnamon panel applet** - Monitor all accounts from your panel with one-click switching
 - **Usage caching** - Respects rate limits with 5-minute cache
@@ -115,22 +119,52 @@ The panel applet should now show your usage data. Click it to see the full popup
 - **Red-orange** (> 90%) - Nearly exhausted
 
 **Popup (click the icon):**
-- **Header** with refresh and "switch to optimal" buttons
-- **Sonnet usage bar** - Stacked segments showing each account's Sonnet utilization
-- **Overall usage bar** - Stacked segments showing each account's 7-day utilization
-- **Color legend** mapping segments to account names
+- **Header** with refresh and optimal-switch buttons
+- **Sonnet usage bar** - Full-width stacked segments showing each account's Sonnet utilization
+- **Overall usage bar** - Full-width stacked segments showing each account's 7-day utilization
+- **Color legend** with active account indicator (triangle marker)
 - **Account cards** - One per account, showing:
-  - Index, nickname, and email
+  - Active indicator (green dot for the currently active account)
+  - Index, nickname (editable via pencil icon), and email
   - Four usage indicators: 5-hour, 7-day, Sonnet, and overuse rate
   - Time-until-reset countdown in the indicator labels
+  - Remove button (trash icon) to delete the account
   - Hover tooltip with detailed reset times
 
 ### Interacting with the applet
 
 - **Click an account card** to switch to that account
-- **Click the star button** to auto-switch to the optimal account
-- **Click the refresh button** to force a data update
+- **Click the star button** to auto-switch to the optimal account (locked while Claude is processing)
+- **Click the refresh button** to force a data update (menu stays open)
+- **Click the pencil icon** on a card to edit the account nickname (Enter to save, Escape to cancel)
+- **Click the trash icon** on a card to remove the account from c2switcher (also clears credentials if it was the active account)
 - Data auto-refreshes every 60 seconds
+
+### Session-safe switching
+
+The applet detects whether Claude Code is actively processing by checking for data flowing on network connections (`Recv-Q`/`Send-Q > 0` via `ss`):
+
+| State | Optimal button | Manual card click |
+|---|---|---|
+| Claude idle at prompt | Unlocked (star icon) | Works |
+| Claude streaming a response | Locked (lock icon) | Works (use at your own risk) |
+| No Claude process running | Unlocked (star icon) | Works |
+
+The lock icon updates live every time you open the applet menu.
+
+### Auto-switch on rate limit
+
+When the current account's usage reaches 95%+ (on either the 5-hour or 7-day Sonnet window), the applet automatically switches to the optimal account:
+
+- **Between prompts** - If Claude is open but idle, credentials are swapped seamlessly before the next request
+- **After session ends** - If Claude Code is fully closed, credentials are pre-positioned for the next session
+- **During processing** - Auto-switch waits until the current request finishes
+- **5-minute cooldown** between auto-switches to prevent rapid back-and-forth
+- Only triggers when there are 2+ accounts registered
+
+### Auto-detect new logins
+
+The applet monitors `~/.claude/.credentials.json` for changes. When a new login is detected (refresh token changes), the new account is automatically imported into c2switcher via `c2switcher add`. Regular token refreshes (same account, new access token) are ignored to avoid unnecessary API calls.
 
 ### Upgrading the applet
 
@@ -216,6 +250,25 @@ c2switcher add --creds-file ~/path/to/credentials.json    # From a specific file
 ```bash
 c2switcher ls
 ```
+
+### Editing Nicknames
+
+```bash
+c2switcher nickname 0 "My Work Account"    # By index
+c2switcher nickname work "Work Pro"        # By current nickname
+c2switcher nickname user@email.com "Main"  # By email
+```
+
+### Removing Accounts
+
+```bash
+c2switcher remove 0                        # By index (prompts for confirmation)
+c2switcher remove work                     # By nickname
+c2switcher remove user@email.com           # By email
+c2switcher remove 0 --yes                  # Skip confirmation
+```
+
+If the removed account is currently active in `~/.claude/.credentials.json`, the credentials file is also cleared.
 
 ### Checking Usage
 
@@ -305,6 +358,8 @@ The wrapper handles session registration, load balancing, account stickiness, an
 | ----------------- | ----------------------- | ---------------------------------------- |
 | `login`           |                         | OAuth login and add account              |
 | `add`             |                         | Import existing account credentials      |
+| `remove`          |                         | Remove an account from c2switcher        |
+| `nickname`        |                         | Set or update an account nickname        |
 | `ls`              | `list`, `list-accounts` | List all accounts                        |
 | `usage`           |                         | Show usage across accounts               |
 | `current`         |                         | Show currently active account            |
@@ -350,13 +405,17 @@ API calls are cached for 5 minutes to avoid rate limiting. Use `--force` to bypa
 
 ### Load Balancing Algorithm
 
-The optimal account selection considers:
+The optimal account selection uses a multi-factor scoring system:
 
-1. **Drain rate** - Headroom / hours until reset (prioritizes accounts about to reset)
-2. **Five-hour throttling** - Penalizes high short-term usage to prevent concentration
-3. **Burst protection** - Skips accounts where usage + expected burst >= 94%
-4. **Session awareness** - Prefers accounts with fewer active sessions
-5. **Round-robin** - Accounts with similar scores rotate fairly
+1. **Drain rate** (core metric) - `headroom / hours_until_reset` where headroom = 99% - current utilization. Higher drain rate = more capacity available per hour = better candidate.
+2. **Window selection** - Uses the Overall window (tier 2) while it has headroom, falls back to the Sonnet window (tier 1) when Overall is exhausted.
+3. **Five-hour throttling** - Penalizes accounts with high short-term usage to prevent burst rate limits. Score is halved at 90%+ five-hour utilization.
+4. **Burst protection** - Skips accounts where current usage + expected burst (based on historical deltas) >= 94%.
+5. **Pace alignment** - When Sonnet usage exceeds 90%, adjusts score based on whether usage is ahead of or behind the expected pace for the reset window.
+6. **Session awareness** - Among similar candidates, prefers accounts with fewer active and recent sessions.
+7. **Round-robin** - Accounts within 0.05 %/hr of each other are treated as equivalent and rotated fairly.
+
+Accounts at 99%+ on both Sonnet and Overall windows are excluded entirely.
 
 ### Session Tracking
 
@@ -380,6 +439,17 @@ Each `c2claude` invocation registers a session, selects an account, runs Claude,
 | ----------------------------- | ------------------------------------ |
 | `DEBUG_SESSIONS=1`            | Enable verbose session tracking logs |
 | `C2SWITCHER_DEBUG_BALANCER=1` | Show detailed load balancer scoring  |
+
+---
+
+## Roadmap
+
+Remaining features planned for the applet:
+
+- [ ] **Reorder account priority** - Drag-and-drop or up/down arrows to reorder accounts (affects load balancer round-robin)
+- [ ] **Session analytics in applet** - Generate and view `report-sessions` output from the applet
+- [ ] **Usage risk forecast in applet** - Generate and view `report-usage` output from the applet
+- [ ] **UI polish** - Improved spacing, typography, colors, card styling, hover/active states, and transitions
 
 ---
 

@@ -444,6 +444,18 @@ class Store:
             account = self.get_account_by_uuid(uuid)
             return account, True
 
+    def delete_account(self, account_uuid: str):
+        """Delete an account and reindex remaining accounts consecutively from 0."""
+        with self.conn:
+            cursor = self.conn.cursor()
+            cursor.execute('DELETE FROM accounts WHERE uuid = ?', (account_uuid,))
+            # Reindex remaining accounts to keep index_num consecutive
+            cursor.execute('SELECT uuid FROM accounts ORDER BY index_num')
+            uuids = [row[0] for row in cursor.fetchall()]
+            for new_idx, uid in enumerate(uuids):
+                cursor.execute('UPDATE accounts SET index_num = ? WHERE uuid = ?', (new_idx, uid))
+        self._load_all_caches()
+
     def update_credentials(self, account_uuid: str, credentials: Dict):
         """Update account credentials JSON."""
         with self.conn:
@@ -454,6 +466,16 @@ class Store:
             )
 
         # Invalidate accounts cache
+        self._load_accounts_cache()
+
+    def update_nickname(self, account_uuid: str, nickname: Optional[str]):
+        """Update account nickname."""
+        with self.conn:
+            cursor = self.conn.cursor()
+            cursor.execute(
+                'UPDATE accounts SET nickname = ?, updated_at = CURRENT_TIMESTAMP WHERE uuid = ?',
+                (nickname, account_uuid),
+            )
         self._load_accounts_cache()
 
     def set_api_key(self, account_uuid: str, api_key: Optional[str]):
