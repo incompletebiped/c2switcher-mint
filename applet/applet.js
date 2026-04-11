@@ -25,7 +25,9 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
         super(orientation, panelHeight, instanceId);
 
         this._metadata = metadata;
-        this.set_applet_icon_symbolic_name("utilities-system-monitor");
+        this._iconPath = GLib.build_filenamev([GLib.get_tmp_dir(), "c2switcher-tray-icon.svg"]);
+        this._iconFlip = false; // alternates to bust Cinnamon's icon cache
+        this.set_applet_icon_symbolic_name("utilities-system-monitor"); // placeholder until first render
         this.set_applet_label("...");
         this.set_applet_tooltip("Claude Switcher");
 
@@ -428,6 +430,7 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
     _updateUI() {
         this._section.removeAll();
         this._updatePanelLabel();
+        this._updatePanelIcon();
         this._updateOptimalButton();
 
         if (this._accounts.length === 0) {
@@ -487,6 +490,94 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
 
         let status = avg >= 90 ? "HIGH" : (avg >= 70 ? "MEDIUM" : "OK");
         this.set_applet_tooltip("Claude Switcher\nAvg Sonnet: " + avg + "% (" + status + ")");
+    }
+
+    // ── Dynamic tray icon ───────────────────────────────────────────
+
+    _updatePanelIcon() {
+        let activeIndex = this._currentAccountIndex !== null ? this._currentAccountIndex : -1;
+        let numAccounts = this._accounts.length;
+
+        // Determine worst usage state across all accounts
+        let worstStatus = "ok";
+        for (let acc of this._accounts) {
+            if (!acc.usage) continue;
+            for (let key of ["five_hour", "seven_day", "seven_day_sonnet"]) {
+                let w = acc.usage[key];
+                if (!w || w.utilization === null) continue;
+                if (w.utilization >= 90) { worstStatus = "limit"; break; }
+                if (w.utilization >= 70 && worstStatus !== "limit") worstStatus = "warning";
+            }
+            if (worstStatus === "limit") break;
+        }
+
+        let svg = this._generateIconSvg(activeIndex, worstStatus, numAccounts);
+
+        try {
+            // Alternate filenames to bust Cinnamon's icon cache
+            this._iconFlip = !this._iconFlip;
+            let path = this._iconPath + (this._iconFlip ? ".a.svg" : ".b.svg");
+            GLib.file_set_contents(path, svg);
+            this.set_applet_icon_path(path);
+        } catch (e) {
+            global.logError("c2switcher: icon render error: " + e.message);
+        }
+    }
+
+    _generateIconSvg(activeIndex, worstStatus, accountCount) {
+        const BG       = "#26215C";
+        const ACTIVE   = "#7F77DD";
+        const INACTIVE = "#534AB7";
+        const DIM      = "#3C3489";
+        const BRIGHT   = "#EEEDFE";
+        const DIM_FG   = "#AFA9EC";
+
+        const DOT_COLORS = { ok: "#639922", warning: "#BA7517", limit: "#E24B4A" };
+        let dotColor = DOT_COLORS[worstStatus] || DOT_COLORS.ok;
+
+        let numRows = Math.min(Math.max(accountCount, 0), 3);
+
+        // Row geometry from the spec SVG (y, height, circleY, circleR)
+        let defs = [
+            { y: 32,  h: 56, cy: 60,  cr: 16, ly: 52,  lw: 90, lh: 8, sy: 66,  sw: 58, sh: 6 },
+            { y: 96,  h: 56, cy: 124, cr: 16, ly: 116, lw: 90, lh: 8, sy: 130, sw: 58, sh: 6 },
+            { y: 160, h: 44, cy: 182, cr: 12, ly: 178, lw: 72, lh: 7, sy: 0,   sw: 0,  sh: 0 },
+        ];
+
+        let rows = "";
+        for (let i = 0; i < numRows; i++) {
+            let d = defs[i];
+            let isAct = (i === activeIndex);
+            let rowFill = isAct ? ACTIVE : (i === 2 ? DIM : INACTIVE);
+            let fg = isAct ? BRIGHT : DIM_FG;
+
+            // Row background
+            rows += '<rect x="32" y="' + d.y + '" width="192" height="' + d.h + '" rx="12" fill="' + rowFill + '"/>';
+            // Avatar circle
+            rows += '<circle cx="60" cy="' + d.cy + '" r="' + d.cr + '" fill="' + fg + '"/>';
+            // Primary label bar
+            rows += '<rect x="86" y="' + d.ly + '" width="' + d.lw + '" height="' + d.lh + '" rx="4" fill="' + fg + '"/>';
+            // Sub-label bar (rows 0 and 1 only)
+            if (d.sh > 0) {
+                let subFill = isAct ? BRIGHT : rowFill;
+                let subOp = isAct ? "0.45" : "0.5";
+                rows += '<rect x="86" y="' + d.sy + '" width="' + d.sw + '" height="' + d.sh + '" rx="3" fill="' + subFill + '" opacity="' + subOp + '"/>';
+            }
+            // Active tick (right inner edge)
+            if (isAct) {
+                let ty = d.y + 8;
+                let th = d.h - 16;
+                rows += '<rect x="216" y="' + ty + '" width="6" height="' + th + '" rx="3" fill="' + BRIGHT + '" opacity="0.45"/>';
+            }
+        }
+
+        // Status dot with dark halo
+        let dot = '<circle cx="220" cy="220" r="28" fill="' + BG + '"/>';
+        dot += '<circle cx="220" cy="220" r="20" fill="' + dotColor + '"/>';
+
+        return '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">'
+            + '<rect width="256" height="256" rx="56" fill="' + BG + '"/>'
+            + rows + dot + '</svg>';
     }
 
     // ── Usage bar ─────────────────────────────────────────────────────
