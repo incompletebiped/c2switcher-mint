@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# setup.sh - Unified installer for c2switcher and plasmoid
+# setup.sh - Unified installer for c2switcher and Cinnamon applet
 #
 # Usage:
 #   ./setup.sh              # Interactive mode (asks what to install)
 #   ./setup.sh --all        # Install everything
 #   ./setup.sh --cli        # Install CLI only
-#   ./setup.sh --plasmoid   # Install plasmoid only (requires CLI)
+#   ./setup.sh --applet     # Install Cinnamon applet only (requires CLI)
 #   ./setup.sh --uninstall  # Uninstall everything
 
 set -e
@@ -20,12 +20,13 @@ NC='\033[0m' # No Color
 
 # Configuration
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PLASMOID_DIR="$SCRIPT_DIR/plasmoid"
-PLASMOID_ID="org.claudecode.usage.plasma"
+APPLET_SRC="$SCRIPT_DIR/applet"
+APPLET_UUID="c2switcher@c2switcher-mint"
+APPLET_DEST="$HOME/.local/share/cinnamon/applets/$APPLET_UUID"
 
 # Parse arguments
 INSTALL_CLI=false
-INSTALL_PLASMOID=false
+INSTALL_APPLET=false
 UNINSTALL=false
 INTERACTIVE=true
 
@@ -33,15 +34,15 @@ for arg in "$@"; do
     case "$arg" in
         --all)
             INSTALL_CLI=true
-            INSTALL_PLASMOID=true
+            INSTALL_APPLET=true
             INTERACTIVE=false
             ;;
         --cli)
             INSTALL_CLI=true
             INTERACTIVE=false
             ;;
-        --plasmoid)
-            INSTALL_PLASMOID=true
+        --applet)
+            INSTALL_APPLET=true
             INTERACTIVE=false
             ;;
         --uninstall)
@@ -50,7 +51,7 @@ for arg in "$@"; do
             ;;
         *)
             echo -e "${RED}Unknown option: $arg${NC}"
-            echo "Usage: $0 [--all|--cli|--plasmoid|--uninstall]"
+            echo "Usage: $0 [--all|--cli|--applet|--uninstall]"
             exit 1
             ;;
     esac
@@ -58,7 +59,7 @@ done
 
 # Header
 echo -e "${CYAN}════════════════════════════════════════════════════════════${NC}"
-echo -e "${CYAN}  C2Switcher Setup${NC}"
+echo -e "${CYAN}  C2Switcher Setup (Mint Cinnamon Edition)${NC}"
 echo -e "${CYAN}════════════════════════════════════════════════════════════${NC}"
 echo
 
@@ -85,11 +86,11 @@ if [[ "$UNINSTALL" == true ]]; then
         echo -e "${GREEN}✓ c2claude removed from /usr/local/bin${NC}"
     fi
 
-    # Remove plasmoid
-    if kpackagetool6 --type=Plasma/Applet --show="$PLASMOID_ID" &> /dev/null; then
-        echo -e "${BLUE}Removing plasmoid...${NC}"
-        kpackagetool6 --type=Plasma/Applet --remove "$PLASMOID_ID"
-        echo -e "${GREEN}✓ Plasmoid removed${NC}"
+    # Remove Cinnamon applet
+    if [[ -d "$APPLET_DEST" ]]; then
+        echo -e "${BLUE}Removing Cinnamon applet...${NC}"
+        rm -rf "$APPLET_DEST"
+        echo -e "${GREEN}✓ Cinnamon applet removed${NC}"
     fi
 
     echo
@@ -104,8 +105,8 @@ fi
 if [[ "$INTERACTIVE" == true ]]; then
     echo "What would you like to install?"
     echo "  1) CLI tools only"
-    echo "  2) CLI tools + KDE Plasmoid"
-    echo "  3) KDE Plasmoid only (requires CLI already installed)"
+    echo "  2) CLI tools + Cinnamon applet"
+    echo "  3) Cinnamon applet only (requires CLI already installed)"
     echo "  4) Uninstall everything"
     echo
     read -p "Enter choice [1-4]: " choice
@@ -116,10 +117,10 @@ if [[ "$INTERACTIVE" == true ]]; then
             ;;
         2)
             INSTALL_CLI=true
-            INSTALL_PLASMOID=true
+            INSTALL_APPLET=true
             ;;
         3)
-            INSTALL_PLASMOID=true
+            INSTALL_APPLET=true
             ;;
         4)
             exec "$0" --uninstall
@@ -183,15 +184,15 @@ if [[ "$INSTALL_CLI" == true ]]; then
     fi
 fi
 
-# Install plasmoid
-if [[ "$INSTALL_PLASMOID" == true ]]; then
-    echo -e "${GREEN}Installing KDE Plasmoid...${NC}"
+# Install Cinnamon applet
+if [[ "$INSTALL_APPLET" == true ]]; then
+    echo -e "${GREEN}Installing Cinnamon applet...${NC}"
     echo
 
     # Check if c2switcher is installed
     if ! command -v c2switcher &> /dev/null; then
         echo -e "${YELLOW}⚠ Warning: c2switcher command not found${NC}"
-        echo "  The plasmoid requires c2switcher to be installed first."
+        echo "  The applet requires c2switcher to be installed first."
         echo
         read -p "Continue anyway? (y/N) " -n 1 -r
         echo
@@ -200,20 +201,40 @@ if [[ "$INSTALL_PLASMOID" == true ]]; then
         fi
     fi
 
-    # Check if plasmoid is already installed
-    if kpackagetool6 --type=Plasma/Applet --show="$PLASMOID_ID" &> /dev/null; then
-        echo -e "${BLUE}Plasmoid already installed, upgrading...${NC}"
-        kpackagetool6 --type=Plasma/Applet --upgrade "$PLASMOID_DIR"
-        echo -e "${GREEN}✓ Plasmoid upgraded${NC}"
+    # Check that we're running Cinnamon
+    if ! command -v cinnamon &> /dev/null; then
+        echo -e "${YELLOW}⚠ Warning: Cinnamon desktop not detected${NC}"
+        echo "  This applet is designed for the Cinnamon desktop environment."
         echo
-        echo -e "${YELLOW}Note: You may need to restart plasmashell for changes to take effect:${NC}"
-        echo "  systemctl --user restart plasma-plasmashell"
-        echo "  Or remove and re-add the widget to your panel"
-    else
-        echo -e "${BLUE}Installing plasmoid...${NC}"
-        kpackagetool6 --type=Plasma/Applet --install "$PLASMOID_DIR"
-        echo -e "${GREEN}✓ Plasmoid installed${NC}"
+        read -p "Continue anyway? (y/N) " -n 1 -r
+        echo
+        if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+            exit 1
+        fi
     fi
+
+    # Install applet
+    mkdir -p "$APPLET_DEST"
+
+    if [[ -d "$APPLET_DEST" && -f "$APPLET_DEST/metadata.json" ]]; then
+        echo -e "${BLUE}Applet already installed, upgrading...${NC}"
+    else
+        echo -e "${BLUE}Installing applet to $APPLET_DEST...${NC}"
+    fi
+
+    cp -f "$APPLET_SRC/metadata.json" "$APPLET_DEST/"
+    cp -f "$APPLET_SRC/applet.js" "$APPLET_DEST/"
+    cp -f "$APPLET_SRC/stylesheet.css" "$APPLET_DEST/"
+
+    echo -e "${GREEN}✓ Cinnamon applet installed${NC}"
+    echo
+    echo -e "${YELLOW}To activate the applet:${NC}"
+    echo "  1. Right-click on your panel"
+    echo "  2. Click 'Applets'"
+    echo "  3. Find 'Claude Code Usage' and enable it"
+    echo
+    echo -e "${YELLOW}If upgrading, you may need to restart Cinnamon:${NC}"
+    echo "  Press Alt+F2, type 'r', and press Enter"
     echo
 fi
 
@@ -240,12 +261,12 @@ if [[ "$INSTALL_CLI" == true ]]; then
     echo
 fi
 
-if [[ "$INSTALL_PLASMOID" == true ]]; then
-    echo -e "${BLUE}KDE Plasmoid:${NC}"
-    echo "  1. Right-click on your panel"
-    echo "  2. Click 'Add Widgets...'"
-    echo "  3. Search for 'Claude Code Usage'"
-    echo "  4. Drag it to your panel"
+if [[ "$INSTALL_APPLET" == true ]]; then
+    echo -e "${BLUE}Cinnamon Applet:${NC}"
+    echo "  1. Right-click your panel → 'Applets'"
+    echo "  2. Find 'Claude Code Usage' and enable it"
+    echo "  3. The applet shows average Sonnet usage on the panel"
+    echo "  4. Click it for detailed usage and account switching"
     echo
 fi
 

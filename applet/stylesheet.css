@@ -1,0 +1,133 @@
+/* ── Header ─────────────────────────────────────────────── */
+
+.c2s-title {
+    font-size: 13px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.6);
+    padding-top: 2px;
+}
+
+.c2s-btn {
+    padding: 4px 6px;
+    border-radius: 4px;
+    margin-left: 4px;
+}
+
+.c2s-btn:hover {
+    background-color: rgba(255, 255, 255, 0.1);
+}
+
+.c2s-btn-icon {
+    color: rgba(255, 255, 255, 0.7);
+}
+
+/* ── Usage bars ─────────────────────────────────────────── */
+
+.c2s-bars-section {
+    min-width: 380px;
+    padding: 4px 0;
+}
+
+.c2s-bar-label {
+    font-size: 11px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.8);
+    padding-bottom: 4px;
+}
+
+.c2s-bar-row {
+    spacing: 8px;
+}
+
+.c2s-bar-bg {
+    background-color: rgba(0, 0, 0, 0.3);
+    border-radius: 4px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.c2s-bar-pct {
+    font-size: 11px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.85);
+    min-width: 36px;
+    padding-top: 2px;
+}
+
+/* ── Legend ──────────────────────────────────────────────── */
+
+.c2s-legend {
+    padding-top: 2px;
+}
+
+.c2s-legend-text {
+    font-size: 10px;
+    color: rgba(255, 255, 255, 0.7);
+}
+
+/* ── Account cards ──────────────────────────────────────── */
+
+.c2s-card {
+    padding: 2px 0;
+}
+
+.c2s-card-index {
+    font-size: 11px;
+    font-weight: bold;
+    color: rgba(255, 255, 255, 0.4);
+    padding-right: 6px;
+}
+
+.c2s-card-name {
+    font-size: 11px;
+    font-weight: bold;
+    color: rgba(255, 255, 255, 0.9);
+}
+
+.c2s-card-email {
+    font-size: 10px;
+    color: rgba(255, 255, 255, 0.4);
+}
+
+/* ── Usage indicators ───────────────────────────────────── */
+
+.c2s-indicators {
+    spacing: 4px;
+}
+
+.c2s-ind {
+    spacing: 2px;
+}
+
+.c2s-ind-label {
+    font-size: 9px;
+    color: rgba(255, 255, 255, 0.5);
+}
+
+.c2s-ind-value {
+    font-size: 10px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.85);
+}
+
+/* ── Status / error states ──────────────────────────────── */
+
+.c2s-status-text {
+    color: rgba(255, 255, 255, 0.5);
+    padding: 20px 0;
+}
+
+.c2s-error-box {
+    padding: 16px 0;
+}
+
+.c2s-error-title {
+    font-size: 13px;
+    color: rgba(255, 255, 255, 0.9);
+    padding-top: 8px;
+}
+
+.c2s-error-hint {
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.5);
+    padding-top: 4px;
+}

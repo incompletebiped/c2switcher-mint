@@ -1,24 +1,16 @@
-# C2Switcher
+# C2Switcher (Mint Cinnamon Edition)
 
-> Manage multiple Claude Code accounts with usage tracking, load balancing, and a KDE Plasma widget
+> Manage multiple Claude Code accounts with usage tracking, load balancing, and a Cinnamon panel applet
 
-C2Switcher is a practical CLI tool for juggling multiple Claude Code accounts. It tracks usage, automatically selects the best account based on availability, and includes a neat Plasma widget for at-a-glance monitoring.
+This is a fork of [can1357/c2switcher](https://github.com/can1357/c2switcher) adapted for **Linux Mint Cinnamon**. The CLI tools work identically; the KDE Plasma widget has been replaced with a native Cinnamon applet.
 
 ## Features
-
-<div align="center">
-
-![KDE Plasmoid Widget](rsrc/plasmoid.png)
-
-_Live usage monitoring with color-coded badges and one-click account switching_
-
-</div>
 
 - **Multi-account management** - Store and switch between multiple Claude Code accounts
 - **Usage tracking** - Monitor 5-hour, 7-day, and Sonnet usage limits with color-coded indicators
 - **Smart load balancing** - Automatically picks the optimal account based on usage and active sessions
 - **Session tracking** - See which accounts are actively being used and where
-- **KDE Plasma widget** - Monitor all accounts from your panel
+- **Cinnamon panel applet** - Monitor all accounts from your panel with one-click switching
 - **Usage caching** - Respects rate limits with 5-minute cache
 - **Wrapper script** - `c2claude` command for seamless account switching
 
@@ -28,321 +20,282 @@ _This tool uses undocumented OAuth API endpoints to fetch usage data and authent
 
 _If Anthropic would prefer this tool not exist, please reach out and I'll gladly take it down. I'm very compliant like that :)_
 
-## Quick Start
+---
 
-### One-line Installation
+## Installation
+
+### Prerequisites
+
+- **Linux Mint** (Cinnamon edition) - tested on Mint 21.x / 22.x
+- **Python 3.7+**
+- **Claude Code** CLI installed and configured
+- **pip** (usually pre-installed on Mint)
+
+### Quick Start
+
+One-line install (CLI + Cinnamon applet):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/can1357/c2switcher/master/setup.sh | bash
+curl -fsSL https://raw.githubusercontent.com/incompletebiped/c2switcher-mint/master/setup.sh | bash -s -- --all
 ```
 
-Or download and run interactively:
+Or clone and run interactively:
 
 ```bash
-git clone https://github.com/can1357/c2switcher.git
-cd c2switcher
+git clone https://github.com/incompletebiped/c2switcher-mint.git
+cd c2switcher-mint
 ./setup.sh
 ```
 
 The interactive installer will ask what you want to install:
-
 - CLI tools only
-- CLI tools + KDE Plasmoid
-- Plasmoid only (if CLI already installed)
+- CLI tools + Cinnamon applet
+- Cinnamon applet only (if CLI already installed)
 
-### Alternative: Manual Installation
+#### Install options
 
 ```bash
-# Install the package locally (editable)
-pip install -e .
-
-# Or use setup.sh with options (installs via pip under the hood)
-./setup.sh --cli        # CLI tools only
-./setup.sh --plasmoid   # Plasmoid only (requires CLI)
+./setup.sh              # Interactive mode
 ./setup.sh --all        # Install everything
+./setup.sh --cli        # CLI tools only (no applet)
+./setup.sh --applet     # Cinnamon applet only (requires CLI)
+./setup.sh --uninstall  # Remove everything
 ```
 
-## Usage
+### Step 3: Add the applet to your panel
 
-### Adding Accounts
+1. **Right-click** on your Cinnamon panel
+2. Click **"Applets"**
+3. In the applet list, find **"Claude Code Usage"**
+4. Click the **+** button (or toggle it on) to add it to your panel
 
-**Option 1: OAuth Login (Recommended)**
+The applet will appear on your panel showing the average Sonnet usage percentage.
 
-Authenticate directly with Anthropic and automatically add the account:
-
-```bash
-c2switcher login
-```
-
-This uses dual-flow authentication (automatic localhost callback + manual fallback) matching Claude Code's native behavior. Options:
+### Step 4: Add your accounts
 
 ```bash
-# Login with a nickname
+# Recommended: OAuth login (opens browser)
+c2switcher login --nickname main
+
+# Add more accounts
 c2switcher login --nickname work
-
-# Manual-only mode (disable localhost server)
-c2switcher login --manual-only
-
-# Don't auto-open browser
-c2switcher login --no-browser
-
-# Save credentials but don't add to c2switcher
-c2switcher login --no-add
+c2switcher login --nickname personal
 ```
 
-**Option 2: Import Existing Credentials**
-
-Add your current account (from `~/.claude/.credentials.json`):
+Or import existing credentials from `~/.claude/.credentials.json`:
 
 ```bash
-c2switcher add
+c2switcher add --nickname main
 ```
 
-Add with a memorable nickname:
+### Step 5: Verify it works
 
 ```bash
-c2switcher add --nickname work
+# Check that accounts are registered
+c2switcher ls
+
+# Fetch usage (the applet calls this automatically)
+c2switcher usage
+
+# Launch Claude with the optimal account
+c2claude
 ```
 
-Add from a specific credentials file:
+The panel applet should now show your usage data. Click it to see the full popup with per-account details.
+
+---
+
+## Cinnamon Panel Applet
+
+### What it shows
+
+**Panel icon:** A system-monitor icon with your average Sonnet usage percentage, color-coded:
+- **Green** (< 70%) - Plenty of headroom
+- **Yellow-orange** (70-90%) - Getting close
+- **Red-orange** (> 90%) - Nearly exhausted
+
+**Popup (click the icon):**
+- **Header** with refresh and "switch to optimal" buttons
+- **Sonnet usage bar** - Stacked segments showing each account's Sonnet utilization
+- **Overall usage bar** - Stacked segments showing each account's 7-day utilization
+- **Color legend** mapping segments to account names
+- **Account cards** - One per account, showing:
+  - Index, nickname, and email
+  - Four usage indicators: 5-hour, 7-day, Sonnet, and overuse rate
+  - Time-until-reset countdown in the indicator labels
+  - Hover tooltip with detailed reset times
+
+### Interacting with the applet
+
+- **Click an account card** to switch to that account
+- **Click the star button** to auto-switch to the optimal account
+- **Click the refresh button** to force a data update
+- Data auto-refreshes every 60 seconds
+
+### Upgrading the applet
+
+After pulling new changes:
 
 ```bash
-c2switcher add --creds-file ~/path/to/credentials.json --nickname personal
+./setup.sh --applet
 ```
 
-### Viewing Accounts
+Then restart Cinnamon to pick up the changes: press **Alt+F2**, type **`r`**, and press **Enter**.
 
-```bash
-$ c2switcher ls
-```
+### Troubleshooting the applet
 
-Output:
+**Applet shows "Error Loading Data":**
 
-```
-                              Claude Code Accounts
-╭───────┬──────────┬────────────────────┬───────────┬──────┬───────────────────╮
-│ Index │ Nickname │ Email              │ Name      │ Type │ Tier              │
-├───────┼──────────┼────────────────────┼───────────┼──────┼───────────────────┤
-│   0   │ main     │ ****@gmail.com     │ ****      │ Max  │ default_claude... │
-│   1   │ work     │ ****@gmail.com     │ ****      │ Max  │ default_claude... │
-│   2   │ personal │ ****@gmail.com     │ ****      │ Max  │ default_claude... │
-╰───────┴──────────┴────────────────────┴───────────┴──────┴───────────────────╯
-```
-
-### Checking Usage
-
-```bash
-$ c2switcher usage
-```
-
-Output:
-
-```
-                             Usage Across Accounts
-╭───────┬──────────┬────────────────────┬─────┬─────┬─────────┬──────────╮
-│ Index │ Nickname │ Email              │  5h │  7d │ 7d Sonnet │ Sessions │
-├───────┼──────────┼────────────────────┼─────┼─────┼─────────┼──────────┤
-│   0   │ main     │ ****@gmail.com     │  0% │ 45% │     87% │    0     │
-│   1   │ work     │ ****@gmail.com     │  5% │ 77% │    100% │    0     │
-│   2   │ personal │ ****@gmail.com     │ 11% │  3% │      6% │    1     │
-╰───────┴──────────┴────────────────────┴─────┴─────┴─────────┴──────────╯
-
-Active Sessions (1):
-  * ****@gmail.com (/home/user/projects/myproject, 4m ago)
-```
-
-Color indicators:
-
-- 🟢 **Green** (< 70%) - Plenty of headroom
-- 🟡 **Yellow** (70-90%) - Getting close
-- 🔴 **Red** (> 90%) - Nearly exhausted
-
-Force refresh (ignore 5min cache):
-
-```bash
-c2switcher usage --force
-```
-
-JSON output for scripting:
+Make sure `c2switcher` is installed and on your PATH:
 
 ```bash
 c2switcher usage --json
 ```
 
-### Generating Analytics Reports
-
-Two rich analytics dashboards are built in. Each command prints a detailed terminal summary and saves a PNG visualization (default paths shown).
+If this command works in a terminal but the applet can't find it, check that the install path is in Cinnamon's PATH:
 
 ```bash
-# Session insights (top projects, daily cadence, heatmaps, recommendations)
+# Check where c2switcher is installed
+which c2switcher
+
+# Common locations that should be on PATH:
+# /usr/local/bin/c2switcher
+# ~/.local/bin/c2switcher
+```
+
+**Applet not appearing in the applet list:**
+
+Verify the files are in the right place:
+
+```bash
+ls ~/.local/share/cinnamon/applets/c2switcher@c2switcher-mint/
+# Should show: applet.js  metadata.json  stylesheet.css
+```
+
+If missing, re-run `./setup.sh --applet`.
+
+**Applet not updating after upgrade:**
+
+Restart Cinnamon: **Alt+F2** -> type **`r`** -> **Enter**.
+
+**Checking applet logs:**
+
+Open Cinnamon's Looking Glass debugger (**Alt+F2** -> type **`lg`** -> **Enter**) and check the "Log" tab for errors containing `c2switcher`.
+
+---
+
+## CLI Usage
+
+### Adding Accounts
+
+**Option 1: OAuth Login (Recommended)**
+
+```bash
+c2switcher login
+```
+
+Options:
+
+```bash
+c2switcher login --nickname work       # Login with a nickname
+c2switcher login --manual-only         # Disable localhost server
+c2switcher login --no-browser          # Don't auto-open browser
+c2switcher login --no-add              # Save creds but don't add to c2switcher
+```
+
+**Option 2: Import Existing Credentials**
+
+```bash
+c2switcher add                                            # Add current account
+c2switcher add --nickname work                            # With a nickname
+c2switcher add --creds-file ~/path/to/credentials.json    # From a specific file
+```
+
+### Viewing Accounts
+
+```bash
+c2switcher ls
+```
+
+### Checking Usage
+
+```bash
+c2switcher usage            # Rich table output
+c2switcher usage --force    # Bypass 5-minute cache
+c2switcher usage --json     # JSON output for scripting
+```
+
+Color indicators:
+- **Green** (< 70%) - Plenty of headroom
+- **Yellow** (70-90%) - Getting close
+- **Red** (> 90%) - Nearly exhausted
+
+### Switching Accounts
+
+```bash
+c2switcher switch 0                    # By index
+c2switcher switch work                 # By nickname
+c2switcher switch user@example.com     # By email
+```
+
+### Finding the Optimal Account
+
+```bash
+c2switcher optimal                     # Auto-switch to best account
+c2switcher optimal --dry-run           # Show best without switching
+c2switcher optimal --token-only --quiet  # Get token for scripts
+```
+
+### Cycling Through Accounts
+
+```bash
+c2switcher cycle       # Rotate to next account
+```
+
+### Checking Current Account
+
+```bash
+c2switcher current
+c2switcher current --format=prompt     # For shell prompts: [0] main
+c2switcher current --json
+```
+
+### Generating Analytics Reports
+
+```bash
+# Session insights (top projects, daily cadence, heatmaps)
 c2switcher report-sessions \
   --db ~/.c2switcher/store.db \
   --output ~/c2switcher_session_report.png \
-  --days 30 \
-  --min-duration 60
+  --days 30 --min-duration 60
 
-# Usage risk forecast (limit timing, burn rates, reset timeline)
+# Usage risk forecast (burn rates, reset timeline)
 c2switcher report-usage \
   --db ~/.c2switcher/store.db \
   --output ~/c2switcher_usage_report.png \
   --window-hours 24
 ```
 
-Add `--show` if you want the figure displayed after it is written.
+Add `--show` to display the figure after saving.
 
-### Switching Accounts
-
-Switch by index:
-
-```bash
-c2switcher switch 0
-```
-
-Switch by nickname:
-
-```bash
-c2switcher switch work
-```
-
-Switch by email:
-
-```bash
-c2switcher switch user@example.com
-```
-
-### Finding and Switching to the Optimal Account
-
-```bash
-c2switcher optimal
-```
-
-This automatically switches to the best account based on:
-
-1. **Drain rate urgency** - Headroom ÷ hours until reset (prioritizes accounts about to reset)
-2. **Fresh account bonus** - Boosts accounts with <25% usage (up to +3.0 %/hour)
-3. **Five-hour throttling** - Multiplicative penalty for high 5-hour usage (90%: ×0.5, 85%: ×0.7, 80%: ×0.85)
-4. **Tier priority** - Sonnet capacity (tier 1) preferred over overall (tier 2)
-5. **Burst protection** - Skips accounts where usage + expected burst ≥ 94%
-6. **Load balancing** - Round-robin for similar drain rates, considers active/recent sessions
-
-Show optimal account without switching:
-
-```bash
-c2switcher optimal --dry-run
-```
-
-Get token only (for scripts):
-
-```bash
-c2switcher optimal --token-only --quiet
-```
-
-### Checking Current Account
-
-See which account is currently active:
-
-```bash
-c2switcher current
-```
-
-For use in shell prompts:
-
-```bash
-c2switcher current --format=prompt
-# Output: [0] main
-
-# Example PS1 integration:
-PS1='$(c2switcher current --format=prompt) $ '
-```
-
-JSON output:
-
-```bash
-c2switcher current --json
-```
-
-### Cycling Through Accounts
-
-Rotate to the next account in your list:
-
-```bash
-c2switcher cycle
-```
-
-Useful for quick manual rotation without looking up indices.
+---
 
 ## The `c2claude` Wrapper
 
-The wrapper combines account selection with running Claude Code:
+Combines account selection with running Claude Code:
 
 ```bash
-# Use optimal account (default)
-c2claude
-
-# Use account 0
-c2claude -1
-
-# Use account 1
-c2claude -2
-
-# Use account by name/email/index
-c2claude -a work
-
-# Cycle to next account
-c2claude --cycle
-
-# Pass arguments to claude
-c2claude -p "explain this code"
-c2claude --model opus -p "complex task"
+c2claude                   # Use optimal account (default)
+c2claude -0                # Use account 0
+c2claude -1                # Use account 1
+c2claude -a work           # Use account by name/email/index
+c2claude --cycle           # Cycle to next account
+c2claude -p "explain this" # Pass arguments to claude
 ```
 
-The wrapper handles:
+The wrapper handles session registration, load balancing, account stickiness, and cleanup on exit.
 
-- Session registration and tracking
-- Load balancing (even for short commands)
-- Account stickiness (reuses the same account for a session)
-- Cleanup on exit
-
-## Development
-
-Want to hack on the tool?
-
-```bash
-git clone https://github.com/can1357/c2switcher.git
-cd c2switcher
-pip install -e .
-python -m c2switcher --help
-```
-
-The CLI entry point is `c2switcher`, and everything now lives under the `c2switcher/` package for easier maintenance.
-
-## KDE Plasma Widget
-
-### Features
-
-- **Compact panel view**: Shows average Sonnet usage with color-coded badge
-- **Detailed popup**: Combined usage bar + individual account cards
-- **Quick switching**: One-click optimal account selection
-- **Auto-refresh**: Polls every 60 seconds
-- **No services needed**: Directly executes `c2switcher` commands
-
-### Installation
-
-```bash
-./setup.sh --plasmoid
-```
-
-Or manually:
-
-```bash
-kpackagetool6 --type=Plasma/Applet --install plasmoid
-```
-
-### Adding to Panel
-
-1. Right-click panel -> "Add Widgets..."
-2. Search for "Claude Code Usage"
-3. Drag to panel
+---
 
 ## Command Reference
 
@@ -364,114 +317,62 @@ kpackagetool6 --type=Plasma/Applet --install plasmoid
 | `history`         | `session-history`       | Show past sessions with usage deltas     |
 | `force-refresh`   |                         | Force token refresh for account(s)       |
 
-### Session Commands
-
-These are typically called by `c2claude`, not manually:
+### Session Commands (used by `c2claude`, not typically manual)
 
 | Command         | Description                   |
 | --------------- | ----------------------------- |
 | `start-session` | Register a new Claude session |
 | `end-session`   | Mark a session as ended       |
 
-### Global Options
-
-All commands support:
-
-- `--json` - Output as JSON (where applicable)
-- `--help` - Show command help
+---
 
 ## How It Works
 
 ### Database
 
 All data is stored in `~/.c2switcher/store.db` (SQLite):
-
 - Account credentials and metadata
 - Usage history with timestamps
 - Session tracking (PID, working directory, duration)
 
 ### Token Refresh
 
-When a token expires (or within 10 minutes of expiry), c2switcher automatically refreshes it using Anthropic's OAuth token endpoint. This is a direct API call that doesn't consume usage.
-
-Force refresh tokens manually:
+Tokens are automatically refreshed when within 10 minutes of expiry. Force a manual refresh:
 
 ```bash
-# Refresh all accounts
-c2switcher force-refresh
-
-# Refresh specific account
-c2switcher force-refresh work
+c2switcher force-refresh          # All accounts
+c2switcher force-refresh work     # Specific account
 ```
-
-If refresh fails (e.g., revoked or invalid credentials), you'll see:
-
-```
-Error: Direct token refresh failed. Please re-authenticate.
-```
-
-In this case, log in to Claude Code with that account and re-add it to c2switcher.
 
 ### Usage Caching
 
-API calls are cached for 5 minutes to avoid rate limiting. Use `--force` to bypass the cache.
+API calls are cached for 5 minutes to avoid rate limiting. Use `--force` to bypass.
 
 ### Load Balancing Algorithm
 
-The optimal account selection uses a sophisticated drain-rate scoring system:
+The optimal account selection considers:
 
-1. **Baseline drain rate**: `(99% - current_usage) / hours_until_reset`
-   - Measures %/hour capacity before limit
-   - Higher = more urgent to use (about to reset soon)
-
-2. **Sonnet pace gate**: Pace adjustment only when sonnet ≥90%
-   - Keeps hot sonnet accounts draining faster near reset
-   - Prevents lukewarm sonnet accounts from crowding out cooler ones
-
-3. **Low-util bonus**: Overall usage <60% earns up to +5.0 %/hour (clamped at 20%)
-   - Only active while sonnet <85%
-   - Rewards underused accounts without over-weighting near-zero usage
-
-4. **Sonnet penalty**: Sonnet ≥95% subtracts 2.0 %/hour to steer load elsewhere
-
-5. **Priority score**: `baseline_drain + pace_adj + low_bonus − sonnet_penalty`
-
-6. **Five-hour throttling**: Multiplicative penalty for high short-term usage
-   - 90%+ in last 5h: ×0.5 (half priority)
-   - 85-90%: ×0.7
-   - 80-85%: ×0.85
-   - Prevents overuse concentration
-
-7. **Adjusted drain**: `priority_score × five_hour_factor`
-
-8. **Final ranking** (in order):
-   - Adjusted drain (primary metric)
-   - Utilization (lower is better)
-   - Hours to reset (closer = better)
-   - Five-hour util (lower = better)
-   - Active sessions (fewer = better)
-   - Recent sessions (fewer = better)
-
-9. **Filtering**:
-   - Burst protection: Skip if `usage + expected_burst ≥ 94%`
-   - Cool-down: Prefer accounts with 5-hour usage <90%
-   - Window priority: overall window is used while it has headroom, sonnet only once overall is exhausted
-
-10. **Round-robin**: Accounts with similar drain (±0.05 %/hour) rotate fairly
-
-This maximizes total usage across all accounts while preventing limit violations.
+1. **Drain rate** - Headroom / hours until reset (prioritizes accounts about to reset)
+2. **Five-hour throttling** - Penalizes high short-term usage to prevent concentration
+3. **Burst protection** - Skips accounts where usage + expected burst >= 94%
+4. **Session awareness** - Prefers accounts with fewer active sessions
+5. **Round-robin** - Accounts with similar scores rotate fairly
 
 ### Session Tracking
 
-Each `c2claude` invocation:
+Each `c2claude` invocation registers a session, selects an account, runs Claude, and cleans up on exit. Dead sessions are auto-cleaned via multi-factor liveness checks.
 
-1. Registers a session (PID, working directory)
-2. Requests optimal account (with session ID for stickiness)
-3. Switches to the selected account
-4. Runs Claude
-5. Marks session as ended on exit
+---
 
-Dead sessions are automatically cleaned up using multi-factor liveness checks.
+## Files and Paths
+
+| Path                                       | Purpose                                      |
+| ------------------------------------------ | -------------------------------------------- |
+| `~/.c2switcher/store.db`                   | SQLite database (accounts, usage, sessions)  |
+| `~/.c2switcher/load_balancer_state.json`   | Round-robin state for fair rotation          |
+| `~/.c2switcher/.last_cleanup`              | Session cleanup throttle marker              |
+| `~/.claude/.credentials.json`              | Active Claude Code credentials               |
+| `~/.local/share/cinnamon/applets/c2switcher@c2switcher-mint/` | Cinnamon applet files |
 
 ## Environment Variables
 
@@ -480,16 +381,7 @@ Dead sessions are automatically cleaned up using multi-factor liveness checks.
 | `DEBUG_SESSIONS=1`            | Enable verbose session tracking logs |
 | `C2SWITCHER_DEBUG_BALANCER=1` | Show detailed load balancer scoring  |
 
-## Files and Paths
-
-| Path                                  | Purpose                                        |
-| ------------------------------------- | ---------------------------------------------- |
-| `~/.c2switcher/store.db`              | SQLite database (accounts, usage, sessions)    |
-| `~/.c2switcher/load_balancer_state.json` | Round-robin state for fair account rotation |
-| `~/.c2switcher/.last_cleanup`         | Session cleanup throttle marker                |
-| `~/.claude/.credentials.json`         | Active Claude Code credentials                 |
-| `/usr/local/bin/c2switcher`           | CLI tool                                       |
-| `/usr/local/bin/c2claude`             | Wrapper script                                 |
+---
 
 ## Uninstallation
 
@@ -500,170 +392,65 @@ Dead sessions are automatically cleaned up using multi-factor liveness checks.
 Or manually:
 
 ```bash
-# Automatic uninstall
-./setup.sh --uninstall
-
-# Or manually:
 # Remove CLI tools
-sudo rm /usr/local/bin/c2switcher /usr/local/bin/c2claude
+sudo pip uninstall c2switcher
+rm ~/.local/bin/c2claude           # or: sudo rm /usr/local/bin/c2claude
 
-# Remove plasmoid
-kpackagetool6 --type=Plasma/Applet --remove org.claudecode.usage.plasma
+# Remove Cinnamon applet
+rm -rf ~/.local/share/cinnamon/applets/c2switcher@c2switcher-mint/
 
 # Remove all c2switcher data (optional)
 rm -rf ~/.c2switcher/
 ```
 
-## Examples
-
-### Typical Workflow
-
-```bash
-# Add your accounts via OAuth login
-c2switcher login --nickname main
-c2switcher login --nickname work
-c2switcher login --nickname personal
-
-# Or import existing credentials
-c2switcher add --nickname main
-c2switcher add --nickname work
-c2switcher add --nickname personal
-
-# Check usage
-c2switcher usage
-
-# Use optimal account automatically
-c2claude
-
-# Or manually pick one
-c2claude -a work
-
-# Check session history
-c2switcher history
-```
-
-### Scripting
-
-```bash
-# Get JSON output for parsing
-optimal=$(c2switcher optimal --dry-run --json)
-email=$(echo "$optimal" | jq -r '.email')
-echo "Best account: $email"
-
-# Get current account
-current=$(c2switcher current --json)
-echo "Active: $(echo "$current" | jq -r '.email')"
-
-# Check if any account has Sonnet available
-c2switcher usage --json | jq '.[] | select(.usage.seven_day_sonnet.utilization < 90)'
-
-# Get token for scripting
-token=$(c2switcher optimal --token-only --quiet)
-# Now use $token with Anthropic API
-```
-
-### Quick Account Rotation
-
-```bash
-# Try each account until one works
-for i in {0..2}; do
-    c2switcher switch $i
-    claude -p "test" && break
-done
-```
-
-## Requirements
-
-- **Python** 3.7+
-- **Claude Code** CLI installed and configured
-- **KDE Plasma** 6.0+ (for plasmoid only)
-
-### Python Dependencies
-
-- `click` >= 8.1.0
-- `rich` >= 13.0.0
-- `requests` >= 2.31.0
-- `psutil` >= 5.9.0
-
-Installed automatically via `requirements.txt`.
+---
 
 ## Troubleshooting
 
 ### "c2switcher: command not found"
 
-Ensure `/usr/local/bin` is in your PATH:
+Ensure the install location is on your PATH:
 
 ```bash
-export PATH="/usr/local/bin:$PATH"
+export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
 ```
 
-Add to `~/.bashrc` or `~/.zshrc` to make permanent.
+Add to `~/.bashrc` to make permanent.
 
 ### Token refresh fails
 
-If you see "Failed to refresh token. The credentials may be revoked or invalid":
+If you see "Failed to refresh token":
 
-1. Log in to Claude Code with that account to generate fresh credentials
-2. Re-add the account to c2switcher:
-   ```bash
-   c2switcher add --nickname <name>
-   ```
+1. Log in to Claude Code with that account to get fresh credentials
+2. Re-add: `c2switcher add --nickname <name>`
 
-Make sure the `claude` command works:
-
-```bash
-claude -p hi --model haiku
-```
-
-### Plasmoid shows errors
-
-Verify c2switcher works from terminal:
-
-```bash
-c2switcher usage --json
-```
-
-Check plasmoid logs:
-
-```bash
-journalctl -f | grep plasmashell
-```
-
-### Plasmoid not updating after upgrade
-
-Restart plasmashell to reload the widget:
-
-```bash
-systemctl --user restart plasma-plasmashell
-```
-
-Or remove and re-add the widget to your panel.
+Verify Claude works: `claude -p hi --model haiku`
 
 ### Sessions not tracked properly
 
-Dead sessions should auto-cleanup, but you can manually verify:
+Dead sessions auto-cleanup, but you can check manually:
 
 ```bash
 c2switcher sessions
+DEBUG_SESSIONS=1 c2claude     # Verbose session logging
 ```
 
-Enable debug mode:
+---
+
+## Development
 
 ```bash
-DEBUG_SESSIONS=1 c2claude
+git clone https://github.com/incompletebiped/c2switcher-mint.git
+cd c2switcher-mint
+pip install -e .
+python -m c2switcher --help
 ```
 
-## Contributing
-
-Improvements are welcome:
-
-1. Fork it
-2. Create a feature branch
-3. Submit a PR
+The CLI entry point is `c2switcher`, and the Python package lives under `c2switcher/`. The Cinnamon applet source is in `applet/`.
 
 ## Credits
 
-Built for personal use, released in case others find it useful. Not affiliated with Anthropic.
+Original project by [can1357](https://github.com/can1357/c2switcher). Cinnamon applet port for Linux Mint.
 
 ---
 
