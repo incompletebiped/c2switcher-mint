@@ -29,7 +29,7 @@ _If Anthropic would prefer this tool not exist, please reach out and I'll gladly
 - **Linux Mint** (Cinnamon edition) - tested on Mint 21.x / 22.x
 - **Python 3.7+**
 - **Claude Code** CLI installed and configured
-- **pip** (usually pre-installed on Mint)
+- **pipx** (installed automatically by setup.sh, or: `sudo apt install pipx`)
 
 ### Quick Start
 
@@ -393,8 +393,8 @@ Or manually:
 
 ```bash
 # Remove CLI tools
-sudo pip uninstall c2switcher
-rm ~/.local/bin/c2claude           # or: sudo rm /usr/local/bin/c2claude
+pipx uninstall c2switcher
+rm ~/.local/bin/c2claude
 
 # Remove Cinnamon applet
 rm -rf ~/.local/share/cinnamon/applets/c2switcher@c2switcher-mint/
@@ -442,8 +442,8 @@ DEBUG_SESSIONS=1 c2claude     # Verbose session logging
 ```bash
 git clone https://github.com/incompletebiped/c2switcher-mint.git
 cd c2switcher-mint
-pip install -e .
-python -m c2switcher --help
+pipx install --editable .
+c2switcher --help
 ```
 
 The CLI entry point is `c2switcher`, and the Python package lives under `c2switcher/`. The Cinnamon applet source is in `applet/`.

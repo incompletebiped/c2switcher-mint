@@ -24,6 +24,35 @@ APPLET_SRC="$SCRIPT_DIR/applet"
 APPLET_UUID="c2switcher@c2switcher-mint"
 APPLET_DEST="$HOME/.local/share/cinnamon/applets/$APPLET_UUID"
 
+# Ensure pipx is available (required for PEP 668 / externally-managed Python)
+ensure_pipx() {
+    if command -v pipx &> /dev/null; then
+        return 0
+    fi
+    echo -e "${BLUE}Installing pipx (required for Python CLI tools on this system)...${NC}"
+    if command -v apt &> /dev/null; then
+        sudo apt update -qq && sudo apt install -y pipx
+    else
+        python3 -m pip install --user pipx 2>/dev/null || {
+            echo -e "${RED}Error: Could not install pipx. Please install it manually:${NC}"
+            echo "  sudo apt install pipx"
+            exit 1
+        }
+    fi
+    pipx ensurepath &> /dev/null || true
+    # Re-check
+    if ! command -v pipx &> /dev/null; then
+        # pipx may have been installed to ~/.local/bin which isn't on PATH yet
+        export PATH="$HOME/.local/bin:$PATH"
+    fi
+    if ! command -v pipx &> /dev/null; then
+        echo -e "${RED}Error: pipx installed but not found on PATH.${NC}"
+        echo "  Try restarting your terminal, then run this script again."
+        exit 1
+    fi
+    echo -e "${GREEN}✓ pipx installed${NC}"
+}
+
 # Parse arguments
 INSTALL_CLI=false
 INSTALL_APPLET=false
@@ -69,11 +98,14 @@ if [[ "$UNINSTALL" == true ]]; then
     echo
 
     echo -e "${BLUE}Removing CLI package...${NC}"
-    if sudo python3 -m pip show c2switcher &> /dev/null; then
+    if command -v pipx &> /dev/null && pipx list 2>/dev/null | grep -q c2switcher; then
+        pipx uninstall c2switcher
+        echo -e "${GREEN}✓ CLI package removed (pipx)${NC}"
+    elif python3 -m pip show c2switcher &> /dev/null 2>&1; then
         sudo python3 -m pip uninstall -y c2switcher
-        echo -e "${GREEN}✓ CLI package removed${NC}"
+        echo -e "${GREEN}✓ CLI package removed (pip)${NC}"
     else
-        echo -e "${YELLOW}c2switcher package not found via pip${NC}"
+        echo -e "${YELLOW}c2switcher package not found${NC}"
     fi
 
     # Remove c2claude wrapper
@@ -133,43 +165,36 @@ if [[ "$INTERACTIVE" == true ]]; then
     echo
 fi
 
-# Check for sudo if installing CLI
-if [[ "$INSTALL_CLI" == true ]]; then
-    echo -e "${YELLOW}CLI installation requires sudo privileges${NC}"
-    if ! sudo -v; then
-        echo -e "${RED}Error: sudo access required${NC}"
-        exit 1
-    fi
-    echo
-fi
-
 # Install CLI
 if [[ "$INSTALL_CLI" == true ]]; then
     echo -e "${GREEN}Installing CLI tools...${NC}"
     echo
 
+    ensure_pipx
+
     echo -e "${BLUE}Installing c2switcher package (editable)...${NC}"
-    sudo python3 -m pip install -e "$SCRIPT_DIR"
+    # Use pipx to avoid PEP 668 "externally managed environment" errors
+    pipx install --editable "$SCRIPT_DIR" --force
     echo -e "${GREEN}✓ c2switcher installed (editable - source changes apply immediately)${NC}"
 
     echo
 
     # Install c2claude wrapper
     echo -e "${BLUE}Installing c2claude wrapper...${NC}"
-    if [[ -d "$HOME/.local/bin" ]]; then
-        ln -sf "$SCRIPT_DIR/c2claude" "$HOME/.local/bin/c2claude"
-        echo -e "${GREEN}✓ c2claude symlinked to ~/.local/bin/c2claude${NC}"
-    else
-        sudo ln -sf "$SCRIPT_DIR/c2claude" /usr/local/bin/c2claude
-        echo -e "${GREEN}✓ c2claude symlinked to /usr/local/bin/c2claude${NC}"
-    fi
+    mkdir -p "$HOME/.local/bin"
+    ln -sf "$SCRIPT_DIR/c2claude" "$HOME/.local/bin/c2claude"
+    echo -e "${GREEN}✓ c2claude symlinked to ~/.local/bin/c2claude${NC}"
 
     echo
+
+    # Ensure ~/.local/bin is on PATH
+    export PATH="$HOME/.local/bin:$PATH"
 
     # Verify command visibility
     if ! command -v c2switcher &> /dev/null; then
         echo -e "${YELLOW}Warning: 'c2switcher' is not currently on your PATH${NC}"
-        echo "You may need to adjust your PATH or install with --user instead of sudo."
+        echo "You may need to add ~/.local/bin to your PATH:"
+        echo "  echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.bashrc"
         echo
     else
         echo -e "${GREEN}✓ c2switcher command available at $(command -v c2switcher)${NC}"
@@ -177,7 +202,8 @@ if [[ "$INSTALL_CLI" == true ]]; then
 
     if ! command -v c2claude &> /dev/null; then
         echo -e "${YELLOW}Warning: 'c2claude' is not currently on your PATH${NC}"
-        echo "You may need to add ~/.local/bin to your PATH."
+        echo "You may need to add ~/.local/bin to your PATH:"
+        echo "  echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.bashrc"
         echo
     else
         echo -e "${GREEN}✓ c2claude command available at $(command -v c2claude)${NC}"
