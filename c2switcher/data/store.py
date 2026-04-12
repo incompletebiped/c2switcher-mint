@@ -86,12 +86,20 @@ class Store:
             billing_type TEXT,
             rate_limit_tier TEXT,
             api_key TEXT,
+            needs_reauth BOOLEAN DEFAULT 0,
             credentials_json TEXT NOT NULL,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
          )
          """
         )
+
+        # Migrate existing databases that don't have the needs_reauth column
+        try:
+            cursor.execute('ALTER TABLE accounts ADD COLUMN needs_reauth BOOLEAN DEFAULT 0')
+            self.conn.commit()
+        except Exception:
+            pass  # Column already exists
 
         cursor.execute(
             """
@@ -385,6 +393,7 @@ class Store:
                   billing_type = ?,
                   rate_limit_tier = ?,
                   credentials_json = ?,
+                  needs_reauth = 0,
                   updated_at = CURRENT_TIMESTAMP
                WHERE uuid = ?
                """,
@@ -506,6 +515,16 @@ class Store:
             )
 
         # Invalidate accounts cache
+        self._load_accounts_cache()
+
+    def set_needs_reauth(self, account_uuid: str, value: bool):
+        """Mark or clear the needs_reauth flag for an account."""
+        with self.conn:
+            cursor = self.conn.cursor()
+            cursor.execute(
+                'UPDATE accounts SET needs_reauth = ?, updated_at = CURRENT_TIMESTAMP WHERE uuid = ?',
+                (1 if value else 0, account_uuid),
+            )
         self._load_accounts_cache()
 
     # Usage operations

@@ -34,6 +34,7 @@ class Account:
     billing_type: Optional[str] = None
     rate_limit_tier: Optional[str] = None
     api_key: Optional[str] = None
+    needs_reauth: bool = False
     created_at: Optional[str] = None
     updated_at: Optional[str] = None
 
@@ -56,6 +57,7 @@ class Account:
             billing_type=row['billing_type'],
             rate_limit_tier=row['rate_limit_tier'],
             api_key=row['api_key'],
+            needs_reauth=bool(row['needs_reauth']) if row['needs_reauth'] is not None else False,
             created_at=row['created_at'],
             updated_at=row['updated_at'],
         )

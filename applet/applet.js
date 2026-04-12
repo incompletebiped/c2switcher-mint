@@ -830,14 +830,17 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
         let accountIndex = accountData.index !== undefined ? accountData.index : idx;
         let isActive = this._currentAccountIndex !== null &&
                        accountData.index === this._currentAccountIndex;
+        let needsReauth = accountData.needs_reauth === true;
 
         // reactive: false prevents PopupBaseMenuItem from connecting a
         // button-release-event handler that would fire activate() and close
         // the menu whenever any child button's release bubbles up to the item.
         let cardItem = new PopupMenu.PopupBaseMenuItem({ reactive: false });
+        let cardClass = isActive ? "c2s-card c2s-card-active" : "c2s-card";
+        if (needsReauth) cardClass += " c2s-card-reauth";
         let cardBox = new St.BoxLayout({
             reactive: true,
-            style_class: isActive ? "c2s-card c2s-card-active" : "c2s-card"
+            style_class: cardClass
         });
 
         // Active indicator dot
@@ -936,35 +939,59 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
 
         cardBox.add(infoBox, { expand: true });
 
-        // Right: usage indicators
-        let indicators = new St.BoxLayout({ style_class: "c2s-indicators" });
+        if (needsReauth) {
+            // Show re-auth button instead of usage indicators
+            let reauthBox = new St.BoxLayout({ vertical: true, style: "padding: 4px 6px;" });
+            reauthBox.add_actor(new St.Label({
+                text: "Token expired",
+                style: "color: #E69A7B; font-size: 10px;"
+            }));
+            let reauthBtn = new St.Button({ style_class: "c2s-btn c2s-reauth-btn" });
+            let reauthBtnBox = new St.BoxLayout();
+            reauthBtnBox.add_actor(new St.Icon({
+                icon_name: "system-lock-screen-symbolic",
+                icon_size: 12,
+                style_class: "c2s-btn-icon"
+            }));
+            reauthBtnBox.add_actor(new St.Label({ text: " Re-auth", style: "font-size: 11px;" }));
+            reauthBtn.set_child(reauthBtnBox);
+            reauthBtn.connect("button-press-event", () => {
+                this._reAuthAccount(accountIndex);
+                return Clutter.EVENT_STOP;
+            });
+            reauthBox.add_actor(reauthBtn);
+            cardBox.add_actor(reauthBox);
+        } else {
+            // Right: usage indicators
+            let indicators = new St.BoxLayout({ style_class: "c2s-indicators" });
 
-        indicators.add_actor(this._buildIndicator(
-            this._getTimeRemaining(accountData, "five_hour") || "5h",
-            this._getUsageValue(accountData, "five_hour"),
-            false, false
-        ));
+            indicators.add_actor(this._buildIndicator(
+                this._getTimeRemaining(accountData, "five_hour") || "5h",
+                this._getUsageValue(accountData, "five_hour"),
+                false, false
+            ));
 
-        indicators.add_actor(this._buildIndicator(
-            this._getTimeRemaining(accountData, "seven_day") || "7d",
-            this._getUsageValue(accountData, "seven_day"),
-            false, false
-        ));
+            indicators.add_actor(this._buildIndicator(
+                this._getTimeRemaining(accountData, "seven_day") || "7d",
+                this._getUsageValue(accountData, "seven_day"),
+                false, false
+            ));
 
-        let sLabel = this._getTimeRemaining(accountData, "seven_day_sonnet");
-        indicators.add_actor(this._buildIndicator(
-            sLabel ? sLabel + " (S)" : "Sonnet",
-            this._getUsageValue(accountData, "seven_day_sonnet"),
-            true, false
-        ));
+            let sLabel = this._getTimeRemaining(accountData, "seven_day_sonnet");
+            indicators.add_actor(this._buildIndicator(
+                sLabel ? sLabel + " (S)" : "Sonnet",
+                this._getUsageValue(accountData, "seven_day_sonnet"),
+                true, false
+            ));
 
-        indicators.add_actor(this._buildIndicator(
-            "Overuse",
-            this._calculateOveruseRate(accountData),
-            false, true
-        ));
+            indicators.add_actor(this._buildIndicator(
+                "Overuse",
+                this._calculateOveruseRate(accountData),
+                false, true
+            ));
 
-        cardBox.add_actor(indicators);
+            cardBox.add_actor(indicators);
+        }
 
         // Reorder buttons (up/down arrows)
         let reorderBox = new St.BoxLayout({ vertical: true, style: "padding: 0 2px;" });
@@ -1015,17 +1042,20 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
         cardItem.addActor(cardBox, { expand: true, span: -1 });
 
         // Click anywhere on the card background to switch accounts.
-        // Child buttons (edit, reorder, remove) return EVENT_STOP on press so
+        // Child buttons (edit, reorder, remove, reauth) return EVENT_STOP on press so
         // they don't bubble here.  The popup stays open — per user preference,
         // clicking inside the applet should never close it.
+        // Cards with expired tokens can't be switched to, so suppress the click.
         cardBox.connect("button-press-event", (actor, event) => {
-            this._switchToAccount(accountIndex);
+            if (!needsReauth) {
+                this._switchToAccount(accountIndex);
+            }
             return Clutter.EVENT_STOP;
         });
 
-        let tooltipText = isActive
-            ? "Active account\n" + this._getResetTimeText(accountData)
-            : this._getResetTimeText(accountData);
+        let tooltipText = needsReauth
+            ? "Re-authentication required\nRefresh token expired or revoked"
+            : (isActive ? "Active account\n" + this._getResetTimeText(accountData) : this._getResetTimeText(accountData));
         new Tooltips.Tooltip(cardBox, tooltipText);
 
         this._section.addMenuItem(cardItem);
@@ -1126,6 +1156,18 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
 
     // ── Account switching ─────────────────────────────────────────────
 
+    _reAuthAccount(index) {
+        try {
+            // Spawn login without --nickname so the existing nickname is preserved
+            Util.spawn_async([this._c2switcherCmd, "login"], () => {
+                this._lastKnownRefreshToken = this._readCurrentRefreshToken();
+                this._refreshData();
+            });
+        } catch (e) {
+            global.logError("c2switcher: re-auth error: " + e.message);
+        }
+    }
+
     _switchToOptimal() {
         // Live recheck at click time — only block if actively mid-request
         if (this._isClaudeProcessing()) {
@@ -1155,6 +1197,8 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
         }
         try {
             Util.spawn_async([this._c2switcherCmd, "switch", String(index)], () => {
+                // Update so the file monitor doesn't mistake this switch for a new login
+                this._lastKnownRefreshToken = this._readCurrentRefreshToken();
                 this._refreshData();
             });
         } catch (e) {

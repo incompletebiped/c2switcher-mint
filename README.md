@@ -23,6 +23,7 @@ _Click the "Claude Switcher" title in the popup to toggle between themes_
 - **Smart load balancing** - Automatically picks the optimal account based on usage, drain rates, and active sessions
 - **Session-safe switching** - Detects when Claude Code is actively processing and blocks switching mid-request
 - **Auto-switch on rate limit** - When your current account hits 95%+ usage, automatically swaps to the optimal account between prompts or after the session ends
+- **Re-authentication detection** - Accounts with expired or revoked tokens are flagged automatically. The applet shows a "Re-auth" button instead of usage badges, and switching to the account is blocked until credentials are refreshed via `c2switcher login`
 - **Active account indicator** - Green dot and legend marker show which account Claude Code is currently using
 - **Session tracking** - See which accounts are actively being used and where
 - **Dual themes** - Retro-futurist purple (default) or classic orange — click the title to toggle
@@ -239,6 +240,7 @@ chmod +x ~/.claude/statusline-command.sh
   - Index, nickname (editable via pencil icon), and email
   - Four usage indicators: 5-hour, 7-day, Sonnet, and overuse rate
   - Time-until-reset countdown in the indicator labels
+  - Re-auth button (replaces usage indicators when token is expired/revoked)
   - Remove button (trash icon) to delete the account
   - Hover tooltip with detailed reset times
 
@@ -251,19 +253,21 @@ chmod +x ~/.claude/statusline-command.sh
 - **Click the pencil icon** on a card to edit the account nickname (Enter to save, Escape to cancel)
 - **Click the up/down arrows** on a card to reorder account priority (affects load balancer round-robin)
 - **Click the trash icon** on a card to remove the account from c2switcher (also clears credentials if it was the active account)
+- **Click the Re-auth button** on a card with expired credentials to open a terminal and re-authenticate via `c2switcher login`
 - Data auto-refreshes every 60 seconds
 
 ### Session-safe switching
 
-The applet detects whether Claude Code is actively processing by checking for data flowing on network connections (`Recv-Q`/`Send-Q > 0` via `ss`):
+The applet detects whether Claude Code is actively processing by checking for established TCP connections from Claude's PIDs to non-localhost hosts (via `ss`):
 
 | State | Optimal button | Manual card click |
 |---|---|---|
 | Claude idle at prompt | Unlocked (star icon) | Works |
 | Claude streaming a response | Locked (lock icon) | Works (use at your own risk) |
 | No Claude process running | Unlocked (star icon) | Works |
+| Account needs re-auth | N/A | Blocked (Re-auth button shown instead) |
 
-The lock icon updates live every time you open the applet menu.
+The lock icon updates live every time you open the applet menu. Accounts with expired tokens show a "Token expired" label and a Re-auth button in place of usage indicators — clicking the card body is suppressed until credentials are refreshed.
 
 ### Auto-switch on rate limit
 
@@ -561,6 +565,7 @@ Each `c2claude` invocation registers a session, selects an account, runs Claude,
 Remaining features planned for the applet:
 
 - [x] **Reorder account priority** - Up/down arrows on each card to reorder accounts (affects load balancer round-robin)
+- [x] **Re-authentication detection** - Expired/revoked tokens are flagged with a Re-auth button; switching is blocked until credentials are refreshed
 - [ ] **Session analytics in applet** - Generate and view `report-sessions` output from the applet
 - [ ] **Usage risk forecast in applet** - Generate and view `report-usage` output from the applet
 - [ ] **UI polish** - Improved spacing, typography, colors, card styling, hover/active states, and transitions
@@ -621,10 +626,13 @@ Add to `~/.bashrc` to make permanent.
 
 ### Token refresh fails
 
-If you see "Failed to refresh token":
+If you see "Failed to refresh token" or an account shows the Re-auth button in the applet:
 
-1. Log in to Claude Code with that account to get fresh credentials
-2. Re-add: `c2switcher add --nickname <name>`
+1. Click the **Re-auth** button on the account card (opens a login terminal), or run manually:
+   ```bash
+   c2switcher login
+   ```
+2. Log in with the affected account — the existing account record is updated automatically by UUID match.
 
 Verify Claude works: `claude -p hi --model haiku`
 

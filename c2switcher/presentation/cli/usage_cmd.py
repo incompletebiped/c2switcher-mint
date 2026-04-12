@@ -10,6 +10,7 @@ from rich import box
 from rich.table import Table
 
 from ...constants import console
+from ...core.errors import InvalidGrant
 from ...infrastructure.locking import acquire_lock
 from ...infrastructure.factory import ServiceFactory
 from ...infrastructure.api import ClaudeAPI
@@ -54,6 +55,7 @@ def _get_account_usage(store, account_uuid: str, credentials_json: str, force: b
     # Fetch fresh usage
     from ...data.credential_store import CredentialStore
     from ...constants import CREDENTIALS_PATH
+    import requests as _requests
 
     cred_store = CredentialStore(CREDENTIALS_PATH)
     refreshed_creds = cred_store.refresh_access_token(credentials_json)
@@ -62,7 +64,24 @@ def _get_account_usage(store, account_uuid: str, credentials_json: str, force: b
     if not token:
         raise ValueError('No access token found in credentials')
 
-    usage = ClaudeAPI.get_usage(token)
+    try:
+        usage = ClaudeAPI.get_usage(token)
+    except _requests.HTTPError as exc:
+        if exc.response is not None and exc.response.status_code in (401, 403):
+            # Access token rejected — force refresh to surface InvalidGrant
+            # if the underlying refresh token is dead
+            refreshed_creds = cred_store.refresh_access_token(credentials_json, force=True)
+            token = refreshed_creds.get('claudeAiOauth', {}).get('accessToken')
+            usage = ClaudeAPI.get_usage(token)
+        elif exc.response is not None and exc.response.status_code == 429:
+            # Rate limited — could be legitimate or a dead-token symptom.
+            # Validate the refresh token so dead accounts surface as
+            # InvalidGrant immediately instead of staying in limbo.
+            cred_store.validate_refresh_token(credentials_json)
+            # Refresh token is valid; re-raise as normal rate limit error
+            raise
+        else:
+            raise
 
     # Check if API returned all nulls (intermittent API bug)
     has_data = any([
@@ -144,11 +163,29 @@ def usage(output_json: bool, force: bool):
                 with console.status(f'[bold green]Fetching usage for {display_name}...'):
                     usage_info = _get_account_usage(store, acc.uuid, acc.credentials_json, force=force)
 
+                # Clear needs_reauth if it was previously set (credentials are working again)
+                if acc.needs_reauth:
+                    store.set_needs_reauth(acc.uuid, False)
+                    acc.needs_reauth = False
+
                 usage_data.append(
                     {
                         'account': acc,
                         'usage': usage_info,
                         'sessions': session_counts.get(acc.uuid, 0),
+                    }
+                )
+            except InvalidGrant as exc:
+                display_name = acc.nickname or acc.email
+                console.print(f'[red]Re-authentication required for {display_name}[/red]')
+                store.set_needs_reauth(acc.uuid, True)
+                acc.needs_reauth = True
+                usage_data.append(
+                    {
+                        'account': acc,
+                        'usage': None,
+                        'sessions': session_counts.get(acc.uuid, 0),
+                        'needs_reauth': True,
                     }
                 )
             except Exception as exc:
@@ -167,16 +204,16 @@ def usage(output_json: bool, force: bool):
             result = []
             for item in usage_data:
                 acc = item['account']
-                result.append(
-                    {
-                        'index': acc.index_num,
-                        'nickname': acc.nickname,
-                        'email': acc.email,
-                        'usage': item['usage'],
-                        'sessions': item['sessions'],
-                        'error': item.get('error'),
-                    }
-                )
+                entry = {
+                    'index': acc.index_num,
+                    'nickname': acc.nickname,
+                    'email': acc.email,
+                    'usage': item['usage'],
+                    'sessions': item['sessions'],
+                    'needs_reauth': acc.needs_reauth or item.get('needs_reauth', False),
+                    'error': item.get('error'),
+                }
+                result.append(entry)
             print(json.dumps(result, indent=2))
             return
 

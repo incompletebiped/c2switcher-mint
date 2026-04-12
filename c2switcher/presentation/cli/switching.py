@@ -275,10 +275,26 @@ def cycle():
             with open(CREDENTIALS_PATH, 'r', encoding='utf-8') as handle:
                 try:
                     current_creds = json.load(handle)
-                    current_token = current_creds.get('claudeAiOauth', {}).get('accessToken')
+                    current_oauth = current_creds.get('claudeAiOauth', {})
+                    current_token = current_oauth.get('accessToken')
+                    current_refresh = current_oauth.get('refreshToken')
                     for acc in accounts:
-                        acc_creds = acc.get_credentials()
-                        if acc_creds.get('claudeAiOauth', {}).get('accessToken') == current_token:
+                        matched = False
+                        if current_refresh:
+                            # OAuth: match by refresh token (stable across access token refreshes)
+                            acc_creds = acc.get_credentials()
+                            acc_refresh = acc_creds.get('claudeAiOauth', {}).get('refreshToken')
+                            if acc_refresh and acc_refresh == current_refresh:
+                                matched = True
+                        elif acc.api_key and acc.api_key == current_token:
+                            # API key account: credentials file stores api_key as accessToken
+                            matched = True
+                        else:
+                            # Fallback: access token match
+                            acc_creds = acc.get_credentials()
+                            if acc_creds.get('claudeAiOauth', {}).get('accessToken') == current_token:
+                                matched = True
+                        if matched:
                             current_uuid = acc.uuid
                             break
                 except Exception:

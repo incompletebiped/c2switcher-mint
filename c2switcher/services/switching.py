@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from typing import Dict, List, Optional, Set, Tuple
 
 from ..constants import CACHE_TTL_SECONDS, console
-from ..core.errors import NoAccountsAvailable, UsageFetchError
+from ..core.errors import InvalidGrant, NoAccountsAvailable, UsageFetchError
 from ..core.load_balancing import (
     build_candidate,
     needs_refresh,
@@ -179,7 +179,11 @@ class SwitchingService:
         if not account:
             raise NoAccountsAvailable(f'Account not found: {identifier}')
 
-        refreshed_creds = self.credential_store.refresh_access_token(account.credentials_json)
+        try:
+            refreshed_creds = self.credential_store.refresh_access_token(account.credentials_json)
+        except InvalidGrant:
+            self.store.set_needs_reauth(account.uuid, True)
+            raise
 
         if not token_only:
             self.credential_store.write_credentials_for_account(account, refreshed_creds)
@@ -321,6 +325,12 @@ class SwitchingService:
                 try:
                     usage_data, refreshed_creds = future.result()
                     fetch_results.append((account, usage_data, refreshed_creds))
+                except InvalidGrant:
+                    console.print(
+                        f'[red]Re-authentication required for {account.email}[/red]'
+                    )
+                    # DB write deferred to sequential section below
+                    self.store.set_needs_reauth(account.uuid, True)
                 except Exception as exc:
                     console.print(
                         f'[yellow]Warning: Could not fetch usage for {account.email} ({label}): {exc}[/yellow]'
@@ -341,13 +351,31 @@ class SwitchingService:
         Falls back to cached data (up to 24h old) if API returns all null fields,
         which happens intermittently due to an Anthropic API bug.
         """
+        import requests
+
         refreshed_creds = self.credential_store.refresh_access_token(account.credentials_json)
         token = refreshed_creds.get('claudeAiOauth', {}).get('accessToken')
 
         if not token:
             raise UsageFetchError('No access token')
 
-        usage_data = ClaudeAPI.get_usage(token)
+        try:
+            usage_data = ClaudeAPI.get_usage(token)
+        except requests.HTTPError as exc:
+            if exc.response is not None and exc.response.status_code in (401, 403):
+                # Access token rejected — force refresh to surface InvalidGrant
+                refreshed_creds = self.credential_store.refresh_access_token(
+                    account.credentials_json, force=True
+                )
+                token = refreshed_creds.get('claudeAiOauth', {}).get('accessToken')
+                usage_data = ClaudeAPI.get_usage(token)
+            elif exc.response is not None and exc.response.status_code == 429:
+                # Rate limited — validate refresh token so dead accounts
+                # surface as InvalidGrant instead of staying in limbo
+                self.credential_store.validate_refresh_token(account.credentials_json)
+                raise
+            else:
+                raise
 
         # Check if API returned all null (intermittent API issue)
         has_data = any(

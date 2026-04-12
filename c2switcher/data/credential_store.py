@@ -13,7 +13,7 @@ import requests
 from typing import TYPE_CHECKING
 
 from ..constants import CLAUDE_DIR, CREDENTIALS_PATH, console
-from ..core.errors import InvalidCredentials, TokenUnavailable
+from ..core.errors import InvalidCredentials, InvalidGrant, TokenUnavailable
 
 if TYPE_CHECKING:
     from ..core.models import Account
@@ -57,6 +57,16 @@ class CredentialStore:
         now_ms = int(time.time() * 1000)
         return expires_at - self.REFRESH_BUFFER_MS > now_ms
 
+    def validate_refresh_token(self, credentials_json: str) -> bool:
+        """
+        Test whether the refresh token is still valid by attempting a refresh.
+
+        Returns True if valid, raises InvalidGrant if revoked/expired.
+        Other errors (network, etc.) raise TokenUnavailable.
+        """
+        self.refresh_access_token(credentials_json, force=True)
+        return True
+
     def refresh_access_token(self, credentials_json: str, force: bool = False) -> Dict:
         """
         Refresh OAuth access token.
@@ -95,7 +105,9 @@ class CredentialStore:
                     error_type = error_data.get('error', '')
                     error_desc = error_data.get('error_description', '')
                     if error_type == 'invalid_grant':
-                        error_msg = f'Refresh token expired/revoked: {error_desc}. Re-authenticate with: c2switcher login'
+                        raise InvalidGrant(
+                            f'Refresh token expired/revoked: {error_desc}. Re-authenticate with: c2switcher login'
+                        )
                     elif error_type or error_desc:
                         error_msg = f'OAuth error ({response.status_code}): {error_type} - {error_desc}'
                 except (ValueError, KeyError):

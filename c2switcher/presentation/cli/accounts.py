@@ -155,7 +155,10 @@ def current(format: str, output_json: bool):
         with open(CREDENTIALS_PATH, 'r', encoding='utf-8') as handle:
             current_creds = json.load(handle)
 
-        current_token = current_creds.get('claudeAiOauth', {}).get('accessToken')
+        current_oauth = current_creds.get('claudeAiOauth', {})
+        current_token = current_oauth.get('accessToken')
+        current_refresh = current_oauth.get('refreshToken')
+
         if not current_token:
             if output_json:
                 print(json.dumps({'error': 'No access token in credentials file'}))
@@ -168,9 +171,27 @@ def current(format: str, output_json: bool):
         current_account = None
 
         for acc in accounts:
-            acc_creds = acc.get_credentials()
-            acc_token = acc_creds.get('claudeAiOauth', {}).get('accessToken')
-            if acc_token == current_token:
+            matched = False
+            if current_refresh:
+                # OAuth account: match by refresh token (stable across access token refreshes).
+                # Claude Code refreshes access tokens on its own schedule, writing new tokens to
+                # the credentials file without updating c2switcher's DB — but the refresh token
+                # stays the same, so this identifies the account reliably.
+                acc_creds = acc.get_credentials()
+                acc_refresh = acc_creds.get('claudeAiOauth', {}).get('refreshToken')
+                if acc_refresh and acc_refresh == current_refresh:
+                    matched = True
+            elif acc.api_key and acc.api_key == current_token:
+                # API key account: credentials file stores the api_key as accessToken with no refreshToken
+                matched = True
+            else:
+                # Fallback: access token match (may miss if Claude Code independently refreshed the token)
+                acc_creds = acc.get_credentials()
+                acc_token = acc_creds.get('claudeAiOauth', {}).get('accessToken')
+                if acc_token == current_token:
+                    matched = True
+
+            if matched:
                 current_account = acc
                 break
 

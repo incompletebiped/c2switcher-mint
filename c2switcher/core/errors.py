@@ -21,6 +21,12 @@ class TokenUnavailable(C2SwitcherError):
     pass
 
 
+class InvalidGrant(TokenUnavailable):
+    """Refresh token has been revoked or expired — re-authentication required."""
+
+    pass
+
+
 class SessionRegistrationError(C2SwitcherError):
     """Failed to register or track session."""
 

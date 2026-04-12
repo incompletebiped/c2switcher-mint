@@ -86,6 +86,24 @@
     padding: 2px 0;
 }
 
+.c2s-card-reauth {
+    border-left: 2px solid rgba(230, 154, 123, 0.6);
+    padding-left: 4px;
+}
+
+.c2s-reauth-btn {
+    padding: 3px 6px;
+    border-radius: 4px;
+    background-color: rgba(230, 154, 123, 0.15);
+    border: 1px solid rgba(230, 154, 123, 0.4);
+    color: #E69A7B;
+    margin-top: 2px;
+}
+
+.c2s-reauth-btn:hover {
+    background-color: rgba(230, 154, 123, 0.3);
+}
+
 .c2s-card-index {
     font-size: 11px;
     font-weight: bold;
@@ -197,6 +215,20 @@
 
 .c2s-retro .c2s-ind-label {
     color: rgba(175, 169, 236, 0.6);
+}
+
+.c2s-retro .c2s-card-reauth {
+    border-left: 2px solid rgba(226, 75, 74, 0.6);
+}
+
+.c2s-retro .c2s-reauth-btn {
+    background-color: rgba(226, 75, 74, 0.15);
+    border: 1px solid rgba(226, 75, 74, 0.4);
+    color: #E24B4A;
+}
+
+.c2s-retro .c2s-reauth-btn:hover {
+    background-color: rgba(226, 75, 74, 0.3);
 }
 
 .c2s-retro .c2s-ind-value {
