@@ -2,7 +2,7 @@
 
 import click
 
-from .accounts import add, list_accounts_cmd, current, force_refresh, remove_account_cmd, nickname_cmd
+from .accounts import add, list_accounts_cmd, current, force_refresh, remove_account_cmd, nickname_cmd, reorder_accounts_cmd
 from .switching import optimal, switch, cycle
 from .sessions_cmd import start_session_cmd, end_session, list_sessions, session_history
 from .reports import report_sessions, report_usage
@@ -24,6 +24,7 @@ cli.add_command(nickname_cmd)
 cli.add_command(list_accounts_cmd)
 cli.add_command(current)
 cli.add_command(force_refresh)
+cli.add_command(reorder_accounts_cmd)
 
 cli.add_command(optimal)
 cli.add_command(switch)

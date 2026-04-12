@@ -456,6 +456,24 @@ class Store:
                 cursor.execute('UPDATE accounts SET index_num = ? WHERE uuid = ?', (new_idx, uid))
         self._load_all_caches()
 
+    def reorder_accounts(self, ordered_uuids: List[str]):
+        """Reorder accounts by assigning new index_nums based on given UUID order."""
+        with self.conn:
+            cursor = self.conn.cursor()
+            # Phase 1: shift to negative temps to avoid UNIQUE conflicts during swap
+            for temp_idx, uuid in enumerate(ordered_uuids):
+                cursor.execute(
+                    'UPDATE accounts SET index_num = ? WHERE uuid = ?',
+                    (-(temp_idx + 1), uuid),
+                )
+            # Phase 2: assign final indices
+            for new_idx, uuid in enumerate(ordered_uuids):
+                cursor.execute(
+                    'UPDATE accounts SET index_num = ?, updated_at = CURRENT_TIMESTAMP WHERE uuid = ?',
+                    (new_idx, uuid),
+                )
+        self._load_all_caches()
+
     def update_credentials(self, account_uuid: str, credentials: Dict):
         """Update account credentials JSON."""
         with self.conn:

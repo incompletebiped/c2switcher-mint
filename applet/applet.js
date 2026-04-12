@@ -826,6 +826,39 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
 
         cardBox.add_actor(indicators);
 
+        // Reorder buttons (up/down arrows)
+        let reorderBox = new St.BoxLayout({ vertical: true, style: "padding: 0 2px;" });
+
+        let upBtn = new St.Button({ style_class: "c2s-btn c2s-reorder-btn" });
+        upBtn.set_child(new St.Icon({
+            icon_name: "go-up-symbolic",
+            icon_size: 10,
+            style_class: "c2s-btn-icon"
+        }));
+        upBtn.set_opacity(idx === 0 ? 0 : 255);
+        upBtn.set_reactive(idx > 0);
+        upBtn.connect("button-press-event", () => {
+            this._moveAccount(idx, -1);
+            return Clutter.EVENT_STOP;
+        });
+        reorderBox.add_actor(upBtn);
+
+        let downBtn = new St.Button({ style_class: "c2s-btn c2s-reorder-btn" });
+        downBtn.set_child(new St.Icon({
+            icon_name: "go-down-symbolic",
+            icon_size: 10,
+            style_class: "c2s-btn-icon"
+        }));
+        downBtn.set_opacity(idx === this._accounts.length - 1 ? 0 : 255);
+        downBtn.set_reactive(idx < this._accounts.length - 1);
+        downBtn.connect("button-press-event", () => {
+            this._moveAccount(idx, 1);
+            return Clutter.EVENT_STOP;
+        });
+        reorderBox.add_actor(downBtn);
+
+        cardBox.add_actor(reorderBox);
+
         // Remove button
         let removeBtn = new St.Button({ style_class: "c2s-btn c2s-remove-btn" });
         removeBtn.set_child(new St.Icon({
@@ -992,6 +1025,30 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
             });
         } catch (e) {
             global.logError("c2switcher: remove error: " + e.message);
+        }
+    }
+
+    _moveAccount(arrayIdx, direction) {
+        let newIdx = arrayIdx + direction;
+        if (newIdx < 0 || newIdx >= this._accounts.length) return;
+
+        // Build new order: swap arrayIdx and newIdx, pass emails as stable identifiers
+        let ordered = this._accounts.slice();
+        let tmp = ordered[arrayIdx];
+        ordered[arrayIdx] = ordered[newIdx];
+        ordered[newIdx] = tmp;
+
+        let args = [this._c2switcherCmd, "reorder", "--json"];
+        for (let acc of ordered) {
+            args.push(acc.email);
+        }
+
+        try {
+            Util.spawn_async(args, () => {
+                this._refreshData();
+            });
+        } catch (e) {
+            global.logError("c2switcher: reorder error: " + e.message);
         }
     }
 

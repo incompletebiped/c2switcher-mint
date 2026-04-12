@@ -339,6 +339,71 @@ def remove_account_cmd(identifier: str, yes: bool, output_json: bool):
         factory.close()
 
 
+@click.command(name='reorder')
+@click.argument('identifiers', nargs=-1, required=True)
+@click.option('--json', 'output_json', is_flag=True, help='Output as JSON')
+def reorder_accounts_cmd(identifiers: tuple, output_json: bool):
+    """Reorder accounts. Specify all account identifiers in the desired new order."""
+    acquire_lock()
+    factory = ServiceFactory()
+
+    try:
+        account_service = factory.get_account_service()
+        all_accounts = account_service.list_accounts()
+
+        if len(identifiers) != len(all_accounts):
+            msg = f'Must specify all {len(all_accounts)} account(s). Got {len(identifiers)}.'
+            if output_json:
+                print(json.dumps({'error': msg}))
+            else:
+                console.print(f'[red]Error: {msg}[/red]')
+                console.print("[yellow]→ Run 'c2switcher ls' to see available accounts[/yellow]")
+            return
+
+        ordered = []
+        seen_uuids = set()
+        for ident in identifiers:
+            try:
+                acc = account_service.get_account(ident)
+            except AccountNotFound:
+                if output_json:
+                    print(json.dumps({'error': f'Account not found: {ident}'}))
+                else:
+                    console.print(f'[red]Account not found: {ident}[/red]')
+                    console.print("[yellow]→ Run 'c2switcher ls' to see available accounts[/yellow]")
+                return
+            if acc.uuid in seen_uuids:
+                msg = f'Duplicate account specified: {ident}'
+                if output_json:
+                    print(json.dumps({'error': msg}))
+                else:
+                    console.print(f'[red]Error: {msg}[/red]')
+                return
+            seen_uuids.add(acc.uuid)
+            ordered.append(acc)
+
+        factory.get_store().reorder_accounts([acc.uuid for acc in ordered])
+
+        if output_json:
+            print(json.dumps({
+                'success': True,
+                'order': [
+                    {'index': i, 'email': acc.email, 'nickname': acc.nickname}
+                    for i, acc in enumerate(ordered)
+                ],
+            }))
+        else:
+            console.print('[green]✓[/green] Accounts reordered')
+
+    except Exception as exc:
+        if output_json:
+            print(json.dumps({'error': str(exc)}))
+        else:
+            console.print(f'[red]Error reordering accounts: {exc}[/red]')
+    finally:
+        factory.close()
+
+
 @click.command(name='force-refresh')
 @click.argument('identifier', required=False)
 def force_refresh(identifier: Optional[str]):

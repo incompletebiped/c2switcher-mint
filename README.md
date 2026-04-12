@@ -6,7 +6,15 @@ This is a fork of [can1357/c2switcher](https://github.com/can1357/c2switcher) ad
 
 ## Features
 
-- **Multi-account management** - Add, remove, and edit accounts with nicknames
+<div align="center">
+
+![Cinnamon Applet](applet-preview.png)
+
+_Live usage monitoring with color-coded indicators and one-click account switching_
+
+</div>
+
+- **Multi-account management** - Add, remove, reorder, and edit accounts with nicknames
 - **Auto-detect new logins** - Applet monitors `~/.claude/.credentials.json` and auto-imports new accounts
 - **Usage tracking** - Monitor 5-hour, 7-day, and Sonnet usage limits with color-coded indicators
 - **Smart load balancing** - Automatically picks the optimal account based on usage, drain rates, and active sessions
@@ -137,6 +145,7 @@ The panel applet should now show your usage data. Click it to see the full popup
 - **Click the star button** to auto-switch to the optimal account (locked while Claude is processing)
 - **Click the refresh button** to force a data update (menu stays open)
 - **Click the pencil icon** on a card to edit the account nickname (Enter to save, Escape to cancel)
+- **Click the up/down arrows** on a card to reorder account priority (affects load balancer round-robin)
 - **Click the trash icon** on a card to remove the account from c2switcher (also clears credentials if it was the active account)
 - Data auto-refreshes every 60 seconds
 
@@ -360,6 +369,7 @@ The wrapper handles session registration, load balancing, account stickiness, an
 | `add`             |                         | Import existing account credentials      |
 | `remove`          |                         | Remove an account from c2switcher        |
 | `nickname`        |                         | Set or update an account nickname        |
+| `reorder`         |                         | Reorder accounts by specifying new order |
 | `ls`              | `list`, `list-accounts` | List all accounts                        |
 | `usage`           |                         | Show usage across accounts               |
 | `current`         |                         | Show currently active account            |
@@ -446,7 +456,7 @@ Each `c2claude` invocation registers a session, selects an account, runs Claude,
 
 Remaining features planned for the applet:
 
-- [ ] **Reorder account priority** - Drag-and-drop or up/down arrows to reorder accounts (affects load balancer round-robin)
+- [x] **Reorder account priority** - Up/down arrows on each card to reorder accounts (affects load balancer round-robin)
 - [ ] **Session analytics in applet** - Generate and view `report-sessions` output from the applet
 - [ ] **Usage risk forecast in applet** - Generate and view `report-usage` output from the applet
 - [ ] **UI polish** - Improved spacing, typography, colors, card styling, hover/active states, and transitions
