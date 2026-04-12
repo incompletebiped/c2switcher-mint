@@ -61,6 +61,7 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
         this._currentAccountIndex = null;
         this._sessionActive = false;
         this._lastAutoSwitchTime = 0;
+        this._lastProcessingDetectedAt = 0; // sticky-lock timestamp
         this._credMonitor = null;
         this._autoAddTimer = null;
         this._lastKnownRefreshToken = this._readCurrentRefreshToken();
@@ -95,10 +96,22 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
     }
 
     on_applet_clicked() {
-        // Refresh lock state on every open so the icon is never stale
         if (!this.menu.isOpen) {
+            // Refresh lock state on open
             this._sessionActive = this._isClaudeProcessing();
             this._updateOptimalButton();
+            // Poll every 2 s while the popup is open so the lock icon
+            // updates in real-time without waiting for the 60-s refresh.
+            this._menuPollTimer = Mainloop.timeout_add(2000, () => {
+                if (!this.menu.isOpen) {
+                    this._menuPollTimer = null;
+                    return GLib.SOURCE_REMOVE;
+                }
+                let prev = this._sessionActive;
+                this._sessionActive = this._isClaudeProcessing();
+                if (prev !== this._sessionActive) this._updateOptimalButton();
+                return GLib.SOURCE_CONTINUE;
+            });
         }
         this.menu.toggle();
     }
@@ -111,6 +124,10 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
         if (this._autoAddTimer) {
             Mainloop.source_remove(this._autoAddTimer);
             this._autoAddTimer = null;
+        }
+        if (this._menuPollTimer) {
+            Mainloop.source_remove(this._menuPollTimer);
+            this._menuPollTimer = null;
         }
         if (this._credMonitor) {
             this._credMonitor.cancel();
@@ -224,11 +241,17 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
         this._theme = THEMES[this._themeName];
         this._saveThemePref(this._themeName);
         this._applyThemeClass();
-        if (this._hasError) {
-            this._showError();
-        } else {
-            this._updateUI();
-        }
+        // Defer the rebuild past the current event cycle so Cinnamon doesn't
+        // close the menu when actors are destroyed while a button-press-event
+        // is still being processed.
+        Mainloop.idle_add(() => {
+            if (this._hasError) {
+                this._showError();
+            } else {
+                this._updateUI();
+            }
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     // ── Static menu skeleton ──────────────────────────────────────────
@@ -335,47 +358,63 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
         return pids;
     }
 
-    // True only when Claude Code is actively mid-request (data flowing on an
-    // external connection). Claude maintains persistent idle connections even at
-    // the prompt, so we check Recv-Q > 0 (data arriving from the API server)
-    // rather than just checking if a connection exists.
+    // Returns true if Claude Code is actively mid-request OR was recently active.
+    //
+    // Sticky-lock: once we detect data flowing on an external connection we latch
+    // the lock for PROCESSING_LOCK_DECAY_MS (15 s).  This covers:
+    //   • The "thinking" phase before the first token arrives (Recv-Q = 0 but
+    //     the model is computing)
+    //   • The edit-acceptance prompt shown after generation completes (Claude is
+    //     still mid-task, just waiting for a keypress)
+    // The lock clears automatically once the window expires, so switching between
+    // prompts (after reading the output for >15 s) still works.
     _isClaudeProcessing() {
-        let pids = this._getClaudePids();
-        if (pids.length === 0) return false;
+        const PROCESSING_LOCK_DECAY_MS = 15000;
 
+        let pids = this._getClaudePids();
+        if (pids.length === 0) {
+            this._lastProcessingDetectedAt = 0; // reset when Claude exits
+            return false;
+        }
+
+        let activeNow = false;
         try {
             let [ok, stdout] = GLib.spawn_command_line_sync("ss -tnHp state established");
-            if (!ok || !stdout || stdout.length === 0) return false;
-            let text = new TextDecoder("utf-8").decode(stdout);
+            if (ok && stdout && stdout.length > 0) {
+                let text = new TextDecoder("utf-8").decode(stdout);
+                for (let line of text.split("\n")) {
+                    if (!line.trim()) continue;
+                    let isPidMatch = pids.some(pid =>
+                        line.includes("pid=" + pid + ",") || line.includes("pid=" + pid + ")")
+                    );
+                    if (!isPidMatch) continue;
 
-            for (let line of text.split("\n")) {
-                if (!line.trim()) continue;
+                    let parts = line.trim().split(/\s+/);
+                    if (parts.length < 4) continue;
 
-                // Check if this line is for one of our Claude PIDs
-                let isPidMatch = pids.some(pid =>
-                    line.includes("pid=" + pid + ",") || line.includes("pid=" + pid + ")")
-                );
-                if (!isPidMatch) continue;
+                    let recvQ  = parseInt(parts[0]) || 0;
+                    let sendQ  = parseInt(parts[1]) || 0;
+                    let remote = parts[3] || "";
 
-                // ss -tnHp columns (no State col with -H + state filter):
-                //   0:Recv-Q  1:Send-Q  2:Local  3:Remote  4:Users
-                let parts = line.trim().split(/\s+/);
-                if (parts.length < 4) continue;
+                    if (remote.startsWith("127.") || remote.startsWith("[::1]")) continue;
 
-                let recvQ  = parseInt(parts[0]) || 0;
-                let sendQ  = parseInt(parts[1]) || 0;
-                let remote = parts[3] || "";
-
-                // Skip loopback connections (MCP servers, IDE extensions, etc.)
-                if (remote.startsWith("127.") || remote.startsWith("[::1]")) continue;
-
-                // Data queued on an external connection = actively transferring
-                if (recvQ > 0 || sendQ > 0) return true;
+                    if (recvQ > 0 || sendQ > 0) {
+                        activeNow = true;
+                        break;
+                    }
+                }
             }
         } catch (e) {
             global.logError("c2switcher: connection check error: " + e.message);
         }
-        return false;
+
+        if (activeNow) {
+            this._lastProcessingDetectedAt = Date.now();
+            return true;
+        }
+
+        // Sticky: stay locked for PROCESSING_LOCK_DECAY_MS after last detection
+        return (Date.now() - this._lastProcessingDetectedAt) < PROCESSING_LOCK_DECAY_MS;
     }
 
     // True if any Claude process exists at all (used for auto-switch safety guard).
@@ -432,16 +471,25 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
                         // Lock = actively making API calls (not just Claude being open)
                         this._sessionActive = this._isClaudeProcessing();
 
-                        // Auto-switch when current account is maxed (≥95%)
                         let now = Date.now();
                         let cooldownOk = (now - this._lastAutoSwitchTime) > 300000; // 5 min cooldown
                         let hasOtherAccounts = this._accounts.length > 1;
+                        let noSession = !this._hasActiveSession();
 
+                        // Auto-recover: no active account selected → pick optimal.
+                        // Only do this when Claude is not running (safe to swap credentials).
+                        if (cooldownOk && this._accounts.length > 0 &&
+                                this._currentAccountIndex === null && noSession) {
+                            this._lastAutoSwitchTime = now;
+                            this._autoSwitchToOptimal();
+                            return;
+                        }
+
+                        // Auto-switch when current account is maxed (≥95%)
                         if (cooldownOk && hasOtherAccounts && this._isCurrentAccountMaxed()) {
-                            let claudeRunning = this._hasActiveSession();
                             // Case 1: No Claude process → switch immediately
                             // Case 2: Claude open but idle at prompt → switch between prompts
-                            if (!claudeRunning || !this._sessionActive) {
+                            if (noSession || !this._sessionActive) {
                                 this._lastAutoSwitchTime = now;
                                 this._autoSwitchToOptimal();
                                 return; // _autoSwitchToOptimal will call _refreshData again
@@ -502,6 +550,12 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
     }
 
     _updateUI() {
+        // Move key focus to the menu root before destroying items in _section.
+        // If the focused actor is destroyed, Clutter sets key_focus = null, which
+        // triggers PopupMenuManager._onKeyFocusChanged → _closeMenu().
+        if (this.menu && this.menu.isOpen) {
+            this.menu.actor.grab_key_focus();
+        }
         this._section.removeAll();
         this._updatePanelLabel();
         this._updatePanelIcon();
@@ -775,8 +829,12 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
         let isActive = this._currentAccountIndex !== null &&
                        accountData.index === this._currentAccountIndex;
 
-        let cardItem = new PopupMenu.PopupBaseMenuItem({ reactive: true });
+        // reactive: false prevents PopupBaseMenuItem from connecting a
+        // button-release-event handler that would fire activate() and close
+        // the menu whenever any child button's release bubbles up to the item.
+        let cardItem = new PopupMenu.PopupBaseMenuItem({ reactive: false });
         let cardBox = new St.BoxLayout({
+            reactive: true,
             style_class: isActive ? "c2s-card c2s-card-active" : "c2s-card"
         });
 
@@ -831,9 +889,15 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
             nicknameLabel.hide();
             editBtn.hide();
             nicknameEntry.show();
-            nicknameEntry.grab_key_focus();
-            let clutterEntry = nicknameEntry.get_clutter_text();
-            clutterEntry.set_selection(0, -1);
+            // Defer grab_key_focus: calling it immediately on a just-shown (unmapped)
+            // actor causes Clutter to set key_focus = null, which triggers
+            // PopupMenuManager._onKeyFocusChanged to close the menu.
+            Mainloop.idle_add(() => {
+                nicknameEntry.grab_key_focus();
+                let clutterEntry = nicknameEntry.get_clutter_text();
+                clutterEntry.set_selection(0, -1);
+                return GLib.SOURCE_REMOVE;
+            });
             return Clutter.EVENT_STOP;
         });
         nameRow.add_actor(editBtn);
@@ -948,15 +1012,19 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
 
         cardItem.addActor(cardBox, { expand: true, span: -1 });
 
-        // Click card to switch accounts
-        cardItem.connect("activate", () => {
+        // Click anywhere on the card background to switch accounts.
+        // Child buttons (edit, reorder, remove) return EVENT_STOP on press so
+        // they don't bubble here.  The popup stays open — per user preference,
+        // clicking inside the applet should never close it.
+        cardBox.connect("button-press-event", (actor, event) => {
             this._switchToAccount(accountIndex);
+            return Clutter.EVENT_STOP;
         });
 
         let tooltipText = isActive
             ? "Active account\n" + this._getResetTimeText(accountData)
             : this._getResetTimeText(accountData);
-        new Tooltips.Tooltip(cardItem.actor, tooltipText);
+        new Tooltips.Tooltip(cardBox, tooltipText);
 
         this._section.addMenuItem(cardItem);
     }
@@ -1023,6 +1091,9 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
     // ── Error / empty states ──────────────────────────────────────────
 
     _showError() {
+        if (this.menu && this.menu.isOpen) {
+            this.menu.actor.grab_key_focus();
+        }
         this._section.removeAll();
         this.set_applet_label("ERR");
 
@@ -1072,6 +1143,14 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
     }
 
     _switchToAccount(index) {
+        // Live recheck at click time — only block if actively mid-request
+        // (data flowing on API connection), same as the star button.
+        // Switching between prompts while Claude is open and idle is allowed.
+        if (this._isClaudeProcessing()) {
+            this._sessionActive = true;
+            this._updateOptimalButton();
+            return;
+        }
         try {
             Util.spawn_async([this._c2switcherCmd, "switch", String(index)], () => {
                 this._refreshData();
@@ -1154,6 +1233,11 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
 
         let now = Date.now();
         let weekMs = 7 * 24 * 3600000;
+        // Require at least 10% of the window to have elapsed (~17h for a 7-day
+        // window) before calculating overuse.  Before that point the rate is
+        // meaningless — dividing by a tiny elapsed fraction turns any small
+        // utilisation into a huge percentage (e.g. a new account shows 400%+).
+        let minElapsed = weekMs * 0.10;
         let worst = 0;
 
         for (let w of [sonnet, sevenDay]) {
@@ -1161,10 +1245,9 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
                 let remaining = new Date(w.resets_at).getTime() - now;
                 if (remaining > 0) {
                     let elapsed = weekMs - remaining;
+                    if (elapsed < minElapsed) continue;
                     let expected = (elapsed / weekMs) * 100;
-                    if (expected > 0) {
-                        worst = Math.max(worst, (w.utilization / expected) * 100);
-                    }
+                    worst = Math.max(worst, (w.utilization / expected) * 100);
                 }
             }
         }

@@ -72,9 +72,10 @@ The interactive installer will ask what you want to install:
 
 ```bash
 ./setup.sh              # Interactive mode
-./setup.sh --all        # Install everything
-./setup.sh --cli        # CLI tools only (no applet)
+./setup.sh --all        # Install everything (CLI + applet + status line)
+./setup.sh --cli        # CLI tools only
 ./setup.sh --applet     # Cinnamon applet only (requires CLI)
+./setup.sh --statusline # Claude Code status line only (requires CLI)
 ./setup.sh --uninstall  # Remove everything
 ```
 
@@ -118,6 +119,104 @@ c2claude
 ```
 
 The panel applet should now show your usage data. Click it to see the full popup with per-account details.
+
+### Optional: Claude Code Status Line
+
+Show the active c2switcher account and its usage directly in the Claude Code status bar. Updates live whenever you switch accounts.
+
+```bash
+./setup.sh --statusline
+```
+
+Or select option **3** (everything) or **5** (status line only) in interactive mode.
+
+**What it looks like:**
+```
+[0] work  5h:42%  7d:18%
+```
+
+Usage percentages are color-coded to match the applet's thresholds (green / yellow / red). Only requires `python3`, which is already a c2switcher dependency.
+
+**Manual setup** (if you prefer to do it yourself):
+
+1. Create `~/.claude/statusline-command.sh`:
+
+```bash
+cat > ~/.claude/statusline-command.sh << 'STATUSLINE_EOF'
+#!/usr/bin/env bash
+cat > /dev/null  # consume Claude Code's JSON input
+
+RESET=$'\033[00m'
+PURPLE=$'\033[38;5;141m'
+GREEN=$'\033[38;5;82m'
+YELLOW=$'\033[38;5;226m'
+RED=$'\033[38;5;196m'
+
+usage_color() {
+    local pct="${1%%%*}"; pct="${pct%.*}"
+    if   [ "$pct" -ge 90 ] 2>/dev/null; then printf '%s' "$RED"
+    elif [ "$pct" -ge 70 ] 2>/dev/null; then printf '%s' "$YELLOW"
+    else                                      printf '%s' "$GREEN"
+    fi
+}
+
+account=""
+usage_str=""
+
+if command -v c2switcher &>/dev/null; then
+    account=$(c2switcher current --format=prompt 2>/dev/null)
+
+    if [ -n "$account" ]; then
+        idx=$(c2switcher current --json 2>/dev/null | python3 -c \
+            "import sys,json; print(json.load(sys.stdin).get('index',''))" 2>/dev/null)
+
+        if [ -n "$idx" ]; then
+            usage_json=$(c2switcher usage --json 2>/dev/null)
+            if [ -n "$usage_json" ]; then
+                read -r five_h seven_d <<< "$(echo "$usage_json" | python3 -c "
+import sys, json
+data = json.load(sys.stdin)
+idx = int('$idx')
+for acc in data:
+    if acc.get('index') == idx:
+        u = acc.get('usage', {})
+        fh = u.get('five_hour', {}).get('utilization')
+        sd = u.get('seven_day', {}).get('utilization')
+        print(
+            (str(round(fh)) + '%') if fh is not None else '',
+            (str(round(sd)) + '%') if sd is not None else ''
+        )
+        break
+" 2>/dev/null)"
+                if [ -n "$five_h" ] || [ -n "$seven_d" ]; then
+                    [ -n "$five_h"  ] && usage_str+="$(usage_color "$five_h")5h:${five_h}${RESET}"
+                    [ -n "$five_h"  ] && [ -n "$seven_d" ] && usage_str+=" "
+                    [ -n "$seven_d" ] && usage_str+="$(usage_color "$seven_d")7d:${seven_d}${RESET}"
+                fi
+            fi
+        fi
+    fi
+fi
+
+if [ -n "$account" ]; then
+    line="${PURPLE}${account}${RESET}"
+    [ -n "$usage_str" ] && line+=" ${usage_str}"
+    printf '%s' "$line"
+fi
+STATUSLINE_EOF
+chmod +x ~/.claude/statusline-command.sh
+```
+
+2. Add to `~/.claude/settings.json` (replace `/home/yourname` with your actual home directory):
+
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "bash /home/yourname/.claude/statusline-command.sh"
+  }
+}
+```
 
 ---
 

@@ -5,9 +5,10 @@
 #   curl -fsSL https://raw.githubusercontent.com/incompletebiped/c2switcher-mint/master/setup.sh | bash
 #   curl -fsSL ... | bash -s -- --all
 #   ./setup.sh              # Interactive mode (asks what to install)
-#   ./setup.sh --all        # Install everything
+#   ./setup.sh --all        # Install everything (CLI + applet + status line)
 #   ./setup.sh --cli        # Install CLI only
 #   ./setup.sh --applet     # Install Cinnamon applet only (requires CLI)
+#   ./setup.sh --statusline # Install Claude Code status line only (requires CLI)
 #   ./setup.sh --uninstall  # Uninstall everything
 
 set -e
@@ -79,6 +80,7 @@ ensure_pipx() {
 # Parse arguments
 INSTALL_CLI=false
 INSTALL_APPLET=false
+INSTALL_STATUSLINE=false
 UNINSTALL=false
 INTERACTIVE=true
 
@@ -87,6 +89,7 @@ for arg in "$@"; do
         --all)
             INSTALL_CLI=true
             INSTALL_APPLET=true
+            INSTALL_STATUSLINE=true
             INTERACTIVE=false
             ;;
         --cli)
@@ -97,13 +100,17 @@ for arg in "$@"; do
             INSTALL_APPLET=true
             INTERACTIVE=false
             ;;
+        --statusline)
+            INSTALL_STATUSLINE=true
+            INTERACTIVE=false
+            ;;
         --uninstall)
             UNINSTALL=true
             INTERACTIVE=false
             ;;
         *)
             echo -e "${RED}Unknown option: $arg${NC}"
-            echo "Usage: $0 [--all|--cli|--applet|--uninstall]"
+            echo "Usage: $0 [--all|--cli|--applet|--statusline|--uninstall]"
             exit 1
             ;;
     esac
@@ -148,6 +155,27 @@ if [[ "$UNINSTALL" == true ]]; then
         echo -e "${GREEN}✓ Cinnamon applet removed${NC}"
     fi
 
+    # Remove status line script and settings entry
+    if [[ -f "$HOME/.claude/statusline-command.sh" ]]; then
+        rm "$HOME/.claude/statusline-command.sh"
+        echo -e "${GREEN}✓ Status line script removed${NC}"
+    fi
+    if [[ -f "$HOME/.claude/settings.json" ]]; then
+        python3 -c "
+import json, os
+p = os.path.expanduser('~/.claude/settings.json')
+with open(p) as f:
+    try:
+        s = json.load(f)
+    except Exception:
+        s = {}
+s.pop('statusLine', None)
+with open(p, 'w') as f:
+    json.dump(s, f, indent=2)
+    f.write('\n')
+" && echo -e "${GREEN}✓ statusLine removed from ~/.claude/settings.json${NC}"
+    fi
+
     echo
     echo -e "${GREEN}Uninstall complete!${NC}"
     echo -e "${YELLOW}Note: Database at ~/.c2switcher.db was NOT removed${NC}"
@@ -168,10 +196,12 @@ if [[ "$INTERACTIVE" == true ]]; then
         echo "What would you like to install?"
         echo "  1) CLI tools only"
         echo "  2) CLI tools + Cinnamon applet"
-        echo "  3) Cinnamon applet only (requires CLI already installed)"
-        echo "  4) Uninstall everything"
+        echo "  3) CLI tools + Cinnamon applet + Claude Code status line"
+        echo "  4) Cinnamon applet only (requires CLI already installed)"
+        echo "  5) Claude Code status line only (requires CLI already installed)"
+        echo "  6) Uninstall everything"
         echo
-        read -p "Enter choice [1-4]: " choice
+        read -p "Enter choice [1-6]: " choice
 
         case "$choice" in
             1)
@@ -182,9 +212,17 @@ if [[ "$INTERACTIVE" == true ]]; then
                 INSTALL_APPLET=true
                 ;;
             3)
+                INSTALL_CLI=true
                 INSTALL_APPLET=true
+                INSTALL_STATUSLINE=true
                 ;;
             4)
+                INSTALL_APPLET=true
+                ;;
+            5)
+                INSTALL_STATUSLINE=true
+                ;;
+            6)
                 exec "$0" --uninstall
                 ;;
             *)
@@ -195,6 +233,105 @@ if [[ "$INTERACTIVE" == true ]]; then
         echo
     fi
 fi
+
+# Install Claude Code status line
+install_statusline() {
+    echo -e "${GREEN}Installing Claude Code status line...${NC}"
+    echo
+
+    mkdir -p "$HOME/.claude"
+
+    cat > "$HOME/.claude/statusline-command.sh" << 'STATUSLINE_EOF'
+#!/usr/bin/env bash
+cat > /dev/null  # consume Claude Code's JSON input
+
+# Use $'...' for actual escape bytes so printf '%s' is safe with % in paths/values
+RESET=$'\033[00m'
+PURPLE=$'\033[38;5;141m'
+GREEN=$'\033[38;5;82m'
+YELLOW=$'\033[38;5;226m'
+RED=$'\033[38;5;196m'
+
+usage_color() {
+    local pct="${1%%%*}"; pct="${pct%.*}"
+    if   [ "$pct" -ge 90 ] 2>/dev/null; then printf '%s' "$RED"
+    elif [ "$pct" -ge 70 ] 2>/dev/null; then printf '%s' "$YELLOW"
+    else                                      printf '%s' "$GREEN"
+    fi
+}
+
+account=""
+usage_str=""
+
+if command -v c2switcher &>/dev/null; then
+    account=$(c2switcher current --format=prompt 2>/dev/null)
+
+    if [ -n "$account" ]; then
+        idx=$(c2switcher current --json 2>/dev/null | python3 -c \
+            "import sys,json; print(json.load(sys.stdin).get('index',''))" 2>/dev/null)
+
+        if [ -n "$idx" ]; then
+            usage_json=$(c2switcher usage --json 2>/dev/null)
+            if [ -n "$usage_json" ]; then
+                read -r five_h seven_d <<< "$(echo "$usage_json" | python3 -c "
+import sys, json
+data = json.load(sys.stdin)
+idx = int('$idx')
+for acc in data:
+    if acc.get('index') == idx:
+        u = acc.get('usage', {})
+        fh = u.get('five_hour', {}).get('utilization')
+        sd = u.get('seven_day', {}).get('utilization')
+        print(
+            (str(round(fh)) + '%') if fh is not None else '',
+            (str(round(sd)) + '%') if sd is not None else ''
+        )
+        break
+" 2>/dev/null)"
+
+                if [ -n "$five_h" ] || [ -n "$seven_d" ]; then
+                    [ -n "$five_h"  ] && usage_str+="$(usage_color "$five_h")5h:${five_h}${RESET}"
+                    [ -n "$five_h"  ] && [ -n "$seven_d" ] && usage_str+=" "
+                    [ -n "$seven_d" ] && usage_str+="$(usage_color "$seven_d")7d:${seven_d}${RESET}"
+                fi
+            fi
+        fi
+    fi
+fi
+
+if [ -n "$account" ]; then
+    line="${PURPLE}${account}${RESET}"
+    [ -n "$usage_str" ] && line+=" ${usage_str}"
+    printf '%s' "$line"
+fi
+STATUSLINE_EOF
+
+    chmod +x "$HOME/.claude/statusline-command.sh"
+    echo -e "${GREEN}✓ Status line script written to ~/.claude/statusline-command.sh${NC}"
+
+    # Merge statusLine key into ~/.claude/settings.json (preserves existing keys)
+    python3 -c "
+import json, os, sys
+p = os.path.expanduser('~/.claude/settings.json')
+s = {}
+if os.path.exists(p):
+    with open(p) as f:
+        try:
+            s = json.load(f)
+        except Exception:
+            pass
+s['statusLine'] = {'type': 'command', 'command': sys.argv[1]}
+with open(p, 'w') as f:
+    json.dump(s, f, indent=2)
+    f.write('\n')
+" "bash $HOME/.claude/statusline-command.sh"
+
+    echo -e "${GREEN}✓ ~/.claude/settings.json updated with statusLine config${NC}"
+    echo
+    echo -e "${YELLOW}Status line will show:${NC}"
+    echo "  /your/working/dir [0] user@example.com"
+    echo
+}
 
 # Install CLI
 if [[ "$INSTALL_CLI" == true ]]; then
@@ -331,6 +468,11 @@ if [[ "$INSTALL_APPLET" == true ]]; then
     echo
 fi
 
+# Install status line
+if [[ "$INSTALL_STATUSLINE" == true ]]; then
+    install_statusline
+fi
+
 # Final message
 echo -e "${CYAN}════════════════════════════════════════════════════════════${NC}"
 echo -e "${GREEN}✅ Installation complete!${NC}"
@@ -360,6 +502,14 @@ if [[ "$INSTALL_APPLET" == true ]]; then
     echo "  2. Find 'Claude Code Usage' and enable it"
     echo "  3. The applet shows average Sonnet usage on the panel"
     echo "  4. Click it for detailed usage and account switching"
+    echo
+fi
+
+if [[ "$INSTALL_STATUSLINE" == true ]]; then
+    echo -e "${BLUE}Claude Code Status Line:${NC}"
+    echo "  Active account and usage appear in the Claude Code status line:"
+    echo "  [0] work  5h:42%  7d:18%"
+    echo "  Usage is color-coded (green/yellow/red) and refreshes with the 5-min cache."
     echo
 fi
 
