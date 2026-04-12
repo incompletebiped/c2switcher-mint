@@ -360,14 +360,16 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
 
     // Returns true if Claude Code is actively mid-request OR was recently active.
     //
-    // Sticky-lock: once we detect data flowing on an external connection we latch
-    // the lock for PROCESSING_LOCK_DECAY_MS (15 s).  This covers:
-    //   • The "thinking" phase before the first token arrives (Recv-Q = 0 but
-    //     the model is computing)
-    //   • The edit-acceptance prompt shown after generation completes (Claude is
-    //     still mid-task, just waiting for a keypress)
-    // The lock clears automatically once the window expires, so switching between
-    // prompts (after reading the output for >15 s) still works.
+    // Detection: any established TCP connection from Claude's PIDs to a non-localhost
+    // host means a request is in flight. This covers all phases:
+    //   • Sending the prompt       (Send-Q > 0, connection newly established)
+    //   • Thinking / waiting       (both queues 0, but connection still ESTABLISHED)
+    //   • Streaming the response   (Recv-Q > 0 intermittently)
+    //
+    // Sticky-lock: once any active connection is detected, the lock latches for
+    // PROCESSING_LOCK_DECAY_MS (15 s). This covers the brief window after the
+    // stream ends (connection closes) before the user is ready to switch, and the
+    // edit-acceptance prompt shown after generation completes.
     _isClaudeProcessing() {
         const PROCESSING_LOCK_DECAY_MS = 15000;
 
@@ -392,16 +394,16 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
                     let parts = line.trim().split(/\s+/);
                     if (parts.length < 4) continue;
 
-                    let recvQ  = parseInt(parts[0]) || 0;
-                    let sendQ  = parseInt(parts[1]) || 0;
                     let remote = parts[3] || "";
-
                     if (remote.startsWith("127.") || remote.startsWith("[::1]")) continue;
 
-                    if (recvQ > 0 || sendQ > 0) {
-                        activeNow = true;
-                        break;
-                    }
+                    // Any established external connection = request in flight.
+                    // Queue sizes (Recv-Q/Send-Q) are NOT checked here because during
+                    // the thinking phase the request has been sent and acknowledged
+                    // (Send-Q=0) but the server hasn't streamed tokens yet (Recv-Q=0),
+                    // so both queues read 0 even though Claude is actively processing.
+                    activeNow = true;
+                    break;
                 }
             }
         } catch (e) {
