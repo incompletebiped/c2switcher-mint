@@ -281,7 +281,7 @@ def main():
     final = Image.alpha_composite(background, img)
     final = final.convert("RGB")
 
-    out_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "applet-preview.png")
+    out_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "applet-preview-classic.png")
     final.save(out_path, "PNG")
     print(f"Saved to {out_path}")
 

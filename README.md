@@ -8,9 +8,12 @@ This is a fork of [can1357/c2switcher](https://github.com/can1357/c2switcher) ad
 
 <div align="center">
 
-![Cinnamon Applet](applet-preview.png)
+| Retro (default) | Classic |
+|:---:|:---:|
+| ![Retro Theme](applet-preview-retro.png) | ![Classic Theme](applet-preview-classic.png) |
 
 _Live usage monitoring with color-coded indicators and one-click account switching_
+_Click the "Claude Switcher" title in the popup to toggle between themes_
 
 </div>
 
@@ -22,6 +25,7 @@ _Live usage monitoring with color-coded indicators and one-click account switchi
 - **Auto-switch on rate limit** - When your current account hits 95%+ usage, automatically swaps to the optimal account between prompts or after the session ends
 - **Active account indicator** - Green dot and legend marker show which account Claude Code is currently using
 - **Session tracking** - See which accounts are actively being used and where
+- **Dual themes** - Retro-futurist purple (default) or classic orange — click the title to toggle
 - **Cinnamon panel applet** - Monitor all accounts from your panel with one-click switching
 - **Usage caching** - Respects rate limits with 5-minute cache
 - **Wrapper script** - `c2claude` command for seamless account switching
@@ -141,6 +145,7 @@ The panel applet should now show your usage data. Click it to see the full popup
 
 ### Interacting with the applet
 
+- **Click the "Claude Switcher" title** to toggle between retro (purple) and classic (orange) themes
 - **Click an account card** to switch to that account
 - **Click the star button** to auto-switch to the optimal account (locked while Claude is processing)
 - **Click the refresh button** to force a data update (menu stays open)

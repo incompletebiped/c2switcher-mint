@@ -8,13 +8,34 @@ const Mainloop = imports.mainloop;
 const Util = imports.misc.util;
 const Tooltips = imports.ui.tooltips;
 
-const ACCOUNT_COLORS = [
-    "#CC785C", // Warm orange-red
-    "#E69A7B", // Light orange
-    "#F0AB8A", // Peach
-    "#D88A6D", // Medium orange
-    "#C47259"  // Dark orange
-];
+const THEMES = {
+    classic: {
+        accountColors: ["#CC785C", "#E69A7B", "#F0AB8A", "#D88A6D", "#C47259"],
+        panelOk:      "#8BC34A",
+        panelWarn:    "#E69A7B",
+        panelErr:     "#CC785C",
+        activeDot:    "#8BC34A",
+        indNull:      { bg: "rgba(128,128,128,0.3)",  border: "rgba(255,255,255,0.2)" },
+        indOk:        { bg: "rgba(102,178,76,0.15)",   border: "rgba(102,178,76,0.3)" },
+        indWarn:      { bg: "rgba(230,153,77,0.2)",    border: "rgba(230,153,77,0.4)" },
+        indErr:       { bg: "rgba(204,76,51,0.2)",     border: "rgba(204,76,51,0.4)" },
+        indHighlight: "rgba(100,149,237,0.6)",
+        cssClass:     null
+    },
+    retro: {
+        accountColors: ["#7F77DD", "#534AB7", "#AFA9EC", "#3C3489", "#9A94E8"],
+        panelOk:      "#639922",
+        panelWarn:    "#BA7517",
+        panelErr:     "#E24B4A",
+        activeDot:    "#639922",
+        indNull:      { bg: "rgba(63,52,137,0.4)",    border: "rgba(127,119,221,0.25)" },
+        indOk:        { bg: "rgba(99,153,34,0.18)",    border: "rgba(99,153,34,0.4)" },
+        indWarn:      { bg: "rgba(186,117,23,0.2)",    border: "rgba(186,117,23,0.45)" },
+        indErr:       { bg: "rgba(226,75,74,0.2)",     border: "rgba(226,75,74,0.45)" },
+        indHighlight: "rgba(127,119,221,0.7)",
+        cssClass:     "c2s-retro"
+    }
+};
 
 const UPDATE_INTERVAL_SECONDS = 60;
 const CREDENTIALS_PATH = GLib.build_filenamev([GLib.get_home_dir(), ".claude", ".credentials.json"]);
@@ -45,7 +66,11 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
         this._lastKnownRefreshToken = this._readCurrentRefreshToken();
         this._c2switcherCmd = this._findCommand();
 
+        this._themeName = this._loadThemePref();
+        this._theme = THEMES[this._themeName];
+
         this._buildStaticMenu();
+        this._applyThemeClass();
         this._setupCredentialsMonitor();
         this._refreshData();
 
@@ -162,6 +187,50 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
         }
     }
 
+    // ── Theme toggle ─────────────────────────────────────────────────
+
+    _loadThemePref() {
+        try {
+            let path = GLib.build_filenamev([GLib.get_home_dir(), ".c2switcher", "theme"]);
+            let file = Gio.File.new_for_path(path);
+            if (!file.query_exists(null)) return "retro";
+            let [ok, contents] = file.load_contents(null);
+            if (!ok) return "retro";
+            let name = new TextDecoder("utf-8").decode(contents).trim();
+            return THEMES[name] ? name : "retro";
+        } catch (e) {
+            return "retro";
+        }
+    }
+
+    _saveThemePref(name) {
+        try {
+            let path = GLib.build_filenamev([GLib.get_home_dir(), ".c2switcher", "theme"]);
+            GLib.file_set_contents(path, name);
+        } catch (e) {
+            global.logError("c2switcher: theme save error: " + e.message);
+        }
+    }
+
+    _applyThemeClass() {
+        this.menu.actor.remove_style_class_name("c2s-retro");
+        if (this._theme.cssClass) {
+            this.menu.actor.add_style_class_name(this._theme.cssClass);
+        }
+    }
+
+    _toggleTheme() {
+        this._themeName = (this._themeName === "retro") ? "classic" : "retro";
+        this._theme = THEMES[this._themeName];
+        this._saveThemePref(this._themeName);
+        this._applyThemeClass();
+        if (this._hasError) {
+            this._showError();
+        } else {
+            this._updateUI();
+        }
+    }
+
     // ── Static menu skeleton ──────────────────────────────────────────
 
     _buildStaticMenu() {
@@ -171,11 +240,16 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
         let headerItem = new PopupMenu.PopupBaseMenuItem({ reactive: false });
         let headerBox = new St.BoxLayout({ x_expand: true });
 
-        let title = new St.Label({
+        let titleBtn = new St.Button({ style_class: "c2s-title-btn" });
+        titleBtn.set_child(new St.Label({
             text: "Claude Switcher",
             style_class: "c2s-title"
+        }));
+        titleBtn.connect("button-press-event", () => {
+            this._toggleTheme();
+            return Clutter.EVENT_STOP;
         });
-        headerBox.add_actor(title);
+        headerBox.add_actor(titleBtn);
 
         // Spacer
         let spacer = new St.Bin({ x_expand: true });
@@ -480,9 +554,9 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
         this.set_applet_label(avg + "%");
 
         let color;
-        if (avg >= 90) color = "#CC785C";
-        else if (avg >= 70) color = "#E69A7B";
-        else color = "#8BC34A";
+        if (avg >= 90) color = this._theme.panelErr;
+        else if (avg >= 70) color = this._theme.panelWarn;
+        else color = this._theme.panelOk;
 
         if (this._applet_label) {
             this._applet_label.set_style("color: " + color + "; font-weight: bold;");
@@ -601,7 +675,7 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
             segments.push({
                 usage: usage,
                 cumX: cumulative,
-                color: ACCOUNT_COLORS[i % ACCOUNT_COLORS.length]
+                color: this._theme.accountColors[i % this._theme.accountColors.length]
             });
             cumulative += usage;
         }
@@ -671,7 +745,7 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
             let itemBox = new St.BoxLayout();
 
             let swatch = new St.Widget({
-                style: "background-color: " + ACCOUNT_COLORS[i % ACCOUNT_COLORS.length] +
+                style: "background-color: " + this._theme.accountColors[i % this._theme.accountColors.length] +
                        "; border-radius: 2px;",
                 width: 12, height: 9
             });
@@ -713,7 +787,7 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
         });
         let dot = new St.Widget({
             style: isActive
-                ? "background-color: #8BC34A; border-radius: 50%; width: 8px; height: 8px;"
+                ? "background-color: " + this._theme.activeDot + "; border-radius: 50%; width: 8px; height: 8px;"
                 : "background-color: transparent; border-radius: 50%; width: 8px; height: 8px;"
         });
         dotContainer.add_actor(dot);
@@ -898,36 +972,37 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
         }));
 
         let bgColor, borderColor;
+        let t = this._theme;
 
         if (value === null) {
-            bgColor = "rgba(128,128,128,0.3)";
-            borderColor = "rgba(255,255,255,0.2)";
+            bgColor = t.indNull.bg;
+            borderColor = t.indNull.border;
         } else if (isRate) {
             if (value >= 120) {
-                bgColor = "rgba(204,76,51,0.2)";
-                borderColor = "rgba(204,76,51,0.4)";
+                bgColor = t.indErr.bg;
+                borderColor = t.indErr.border;
             } else if (value >= 100) {
-                bgColor = "rgba(230,153,77,0.2)";
-                borderColor = "rgba(230,153,77,0.4)";
+                bgColor = t.indWarn.bg;
+                borderColor = t.indWarn.border;
             } else {
-                bgColor = "rgba(102,178,76,0.15)";
-                borderColor = "rgba(102,178,76,0.3)";
+                bgColor = t.indOk.bg;
+                borderColor = t.indOk.border;
             }
         } else {
             if (value >= 90) {
-                bgColor = "rgba(204,76,51,0.2)";
-                borderColor = "rgba(204,76,51,0.4)";
+                bgColor = t.indErr.bg;
+                borderColor = t.indErr.border;
             } else if (value >= 70) {
-                bgColor = "rgba(230,153,77,0.2)";
-                borderColor = "rgba(230,153,77,0.4)";
+                bgColor = t.indWarn.bg;
+                borderColor = t.indWarn.border;
             } else {
-                bgColor = "rgba(102,178,76,0.15)";
-                borderColor = "rgba(102,178,76,0.3)";
+                bgColor = t.indOk.bg;
+                borderColor = t.indOk.border;
             }
         }
 
         if (highlight) {
-            borderColor = "rgba(100,149,237,0.6)";
+            borderColor = t.indHighlight;
         }
 
         let box = new St.Bin({
@@ -952,7 +1027,7 @@ class C2SwitcherApplet extends Applet.TextIconApplet {
         this.set_applet_label("ERR");
 
         if (this._applet_label) {
-            this._applet_label.set_style("color: #CC785C; font-weight: bold;");
+            this._applet_label.set_style("color: " + this._theme.panelErr + "; font-weight: bold;");
         }
 
         let errorItem = new PopupMenu.PopupBaseMenuItem({ reactive: false });
