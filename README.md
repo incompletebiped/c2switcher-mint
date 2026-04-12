@@ -562,13 +562,11 @@ Each `c2claude` invocation registers a session, selects an account, runs Claude,
 
 ## Roadmap
 
-Remaining features planned for the applet:
+All planned applet features are complete:
 
 - [x] **Reorder account priority** - Up/down arrows on each card to reorder accounts (affects load balancer round-robin)
 - [x] **Re-authentication detection** - Expired/revoked tokens are flagged with a Re-auth button; switching is blocked until credentials are refreshed
-- [ ] **Session analytics in applet** - Generate and view `report-sessions` output from the applet
-- [ ] **Usage risk forecast in applet** - Generate and view `report-usage` output from the applet
-- [ ] **UI polish** - Improved spacing, typography, colors, card styling, hover/active states, and transitions
+- [x] **Dual themes** - Retro-futurist purple and classic orange, toggled by clicking the title
 
 ---
 
