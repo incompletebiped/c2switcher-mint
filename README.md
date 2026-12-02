@@ -1,5 +1,7 @@
 # C2Switcher (Mint Cinnamon Edition)
 
+![C2Switcher, Mint Cinnamon Edition: manage multiple Claude Code accounts from a Cinnamon panel applet](docs/media/cover.png)
+
 > Manage multiple Claude Code accounts with usage tracking, load balancing, and a Cinnamon panel applet
 
 This is a fork of [can1357/c2switcher](https://github.com/can1357/c2switcher) adapted for **Linux Mint Cinnamon**. The CLI tools work identically; the KDE Plasma widget has been replaced with a native Cinnamon applet.
