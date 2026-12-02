@@ -564,11 +564,7 @@ Each `c2claude` invocation registers a session, selects an account, runs Claude,
 
 ## Roadmap
 
-All planned applet features are complete:
-
-- [x] **Reorder account priority** - Up/down arrows on each card to reorder accounts (affects load balancer round-robin)
-- [x] **Re-authentication detection** - Expired/revoked tokens are flagged with a Re-auth button; switching is blocked until credentials are refreshed
-- [x] **Dual themes** - Retro-futurist purple and classic orange, toggled by clicking the title
+See [ROADMAP.md](ROADMAP.md).
 
 ---
 
